@@ -4948,6 +4948,12 @@ function fundImportMatch(item){
     const m=funds.find(f=>f.accountNumber&&fundNorm(f.accountNumber)===fundNorm(item.accountNumber));
     if(m) return m;
   }
+  if(item.accountNumber){
+    const c=funds.filter(f=>!f.accountNumber&&f.type===item.type&&fundNorm(f.provider)===fundNorm(item.provider)&&(!item.fundNumber||fundNorm(f.fundNumber)===fundNorm(item.fundNumber)));
+    // only when exactly one fund AND exactly one file row could be the pair (otherwise ambiguous → ask)
+    const rivals=(window.__fundImportItems||[]).filter(x=>x.accountNumber&&x.type===item.type&&fundNorm(x.provider)===fundNorm(item.provider)&&(!item.fundNumber||fundNorm(x.fundNumber)===fundNorm(item.fundNumber))&&!funds.some(f=>f.accountNumber&&fundNorm(f.accountNumber)===fundNorm(x.accountNumber)));
+    if(c.length===1&&rivals.length<=1) return c[0];
+  }
   if(!item.accountNumber){
     const c=funds.filter(f=>f.type===item.type&&fundNorm(f.provider)===fundNorm(item.provider)&&fundNorm(f.fundNumber)===fundNorm(item.fundNumber));
     if(c.length===1) return c[0];
@@ -4972,8 +4978,8 @@ function renderFundImportReview(items,mode){
   ensureV4State();
   const host=$("fundImportReview");
   if(!host) return;
-  const existingOptionLabel=f=>`${escapeHtml(f.provider||"ללא שם")} — ${fundTypeLabel(f.type)}${f.accountNumber?` (חשבון ${escapeHtml(f.accountNumber)})`:""}`;
-  mode=mode||"add"; window.__fundImportMode=mode;
+  const existingOptionLabel=f=>{ const l=fundLatestEntry(f); return `${escapeHtml(f.provider||"ללא שם")} — ${fundTypeLabel(f.type)}${f.trackName?` · ${escapeHtml(f.trackName)}`:""}${f.accountNumber?` · חשבון ${escapeHtml(f.accountNumber)}`:" · ללא מס' חשבון"} · יתרה ${l?fmt(l.balance)+" ("+fundDateLabel(l.date)+")":"—"}`; };
+  mode=mode||"add"; window.__fundImportMode=mode; window.__fiAdds={};
   const existingOptionsFor=(item,m)=>state.funds.map(f=>`<option value="${f.id}" ${m&&m.id===f.id?"selected":""}>${existingOptionLabel(f)}</option>`).join("");
   host.innerHTML=`
     <div class="card">
@@ -4991,20 +4997,22 @@ function renderFundImportReview(items,mode){
           else{
             const diffs=[];
             if(m.type!==item.type) diffs.push("סוג: "+fundTypeLabel(m.type)+" ← "+fundTypeLabel(item.type));
-            if(fundNorm(m.provider)!==fundNorm(item.provider)) diffs.push("חברה: "+(m.provider||"—")+" ← "+(item.provider||"—"));
-            if(item.trackName&&fundNorm(m.trackName)!==fundNorm(item.trackName)) diffs.push("מסלול: "+(m.trackName||"—")+" ← "+item.trackName);
+            if(m.provider&&item.provider&&fundNorm(m.provider)!==fundNorm(item.provider)) diffs.push("חברה: "+(m.provider||"—")+" ← "+(item.provider||"—"));
+            if(item.trackName&&m.trackName&&fundNorm(m.trackName)!==fundNorm(item.trackName)) diffs.push("מסלול: "+(m.trackName||"—")+" ← "+item.trackName);
             if(item.fundNumber&&m.fundNumber&&fundNorm(m.fundNumber)!==fundNorm(item.fundNumber)) diffs.push("מס' קופה: "+m.fundNumber+" ← "+item.fundNumber);
             const same=(m.history||[]).find(h=>h.date===item.date);
             const lat=fundLatestEntry(m);
             if(same&&Math.abs(Number(same.balance)-Number(item.balance))>0.005) diffs.push("כבר קיימת יתרה בתאריך "+fundDateLabel(item.date)+": "+fmt(same.balance)+" ← "+fmt(item.balance));
             if(lat&&lat.date>item.date) diffs.push("התאריך בקובץ ישן יותר מהעדכון האחרון ("+fundDateLabel(lat.date)+")");
+            const adds=[]; if(!m.accountNumber&&item.accountNumber) adds.push("מס' חשבון "+item.accountNumber); if(!m.fundNumber&&item.fundNumber) adds.push("מס' קופה "+item.fundNumber); if(!m.trackName&&item.trackName) adds.push("מסלול "+item.trackName); if(!m.provider&&item.provider) adds.push("חברה "+item.provider);
+            window.__fiAdds=window.__fiAdds||{}; window.__fiAdds[i]=adds;
             if(diffs.length){ warn="אי התאמה: "+diffs.join(" · "); opts=["bal","det","new","skip"]; } else auto="bal";
           }
         }else{
           if(m){ warn="קרן עם מספר חשבון זה כבר קיימת."; opts=["skip","bal","new"]; } else auto="new";
         }
         const actionHtml=auto?`<input type="hidden" class="fi-action" value="${auto}">
-          <div class="muted tiny" style="margin-top:8px">${auto==="bal"?"✔ יתווסף כעדכון יתרה לקרן הקיימת":"✔ תיווצר קרן חדשה"}</div>`
+          <div class="muted tiny" style="margin-top:8px">${auto==="bal"?"✔ יתווסף כעדכון יתרה לקרן הקיימת"+((window.__fiAdds&&window.__fiAdds[i]&&window.__fiAdds[i].length)?" · יושלמו פרטים חסרים: "+escapeHtml(window.__fiAdds[i].join(", ")):""):"✔ תיווצר קרן חדשה"}</div>`
           :`<div style="margin-top:8px;padding:8px;border:1px solid var(--warn);border-radius:10px;background:#fff8e6"><div class="tiny" style="font-weight:700">⚠️ ${escapeHtml(warn)}</div>
             <label style="margin-top:6px">מה לעשות?<select class="fi-action"><option value="">— בחר פעולה —</option>${opts.map(o=>`<option value="${o}">${OPT[o]}</option>`).join("")}</select></label></div>`;
         return `
@@ -5090,6 +5098,8 @@ function applyFundImport(){
       }else{
         if(fundNumber && !f.fundNumber) f.fundNumber=fundNumber;
         if(accountNumber && !f.accountNumber) f.accountNumber=accountNumber;
+        if(provider && !f.provider) f.provider=provider;
+        if(trackName && !f.trackName) f.trackName=trackName;
       }
       f.history=f.history||[];
       const existing=f.history.find(h=>h.date===date);
