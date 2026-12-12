@@ -14711,12 +14711,51 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     renderCard();
   }
 
+
+  // ---------- push notifications ----------
+  function u8(b64){ b64=b64.replace(/-/g,"+").replace(/_/g,"/"); b64+="=".repeat((4-b64.length%4)%4); const r=atob(b64); return Uint8Array.from(r,c=>c.charCodeAt(0)); }
+  async function pushState(){
+    if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)) return "unsupported";
+    if(Notification.permission==="denied") return "denied";
+    try{ const reg=await navigator.serviceWorker.ready; const sub=await reg.pushManager.getSubscription(); return (sub&&Notification.permission==="granted")?"on":"off"; }catch(e){ return "off"; }
+  }
+  async function enablePush(){
+    const perm=await Notification.requestPermission();
+    if(perm!=="granted") throw new Error("ההרשאה להתראות לא ניתנה");
+    const reg=await navigator.serviceWorker.ready;
+    const k=await supabaseClient.functions.invoke("notify-budget",{body:{action:"key"}});
+    if(k.error||!k.data||!k.data.publicKey) throw new Error("לא התקבל מפתח מהשרת");
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(k.data.publicKey)});
+    const j=sub.toJSON();
+    const {error}=await supabaseClient.from("budget_push_subs").upsert({user_id:cloudUserObj.id,endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,ua:navigator.userAgent.slice(0,200),updated_at:new Date().toISOString()},{onConflict:"endpoint"});
+    if(error) throw new Error(error.message);
+  }
+  async function renderPush(){
+    const box=g("pushCardBody"); if(!box) return;
+    if(!ready()){ box.innerHTML='<div class="muted tiny">צריך להיות מחובר לענן.</div>'; return; }
+    const st=await pushState();
+    if(st==="unsupported"){ box.innerHTML='<div class="muted tiny">הדפדפן הזה לא תומך בהתראות דחיפה. באייפון צריך קודם "הוסף למסך הבית".</div>'; return; }
+    if(st==="denied"){ box.innerHTML='<div class="muted tiny">ההתראות חסומות לאתר הזה. יש לאפשר אותן בהגדרות הדפדפן/האפליקציה ואז לנסות שוב.</div>'; return; }
+    box.innerHTML='<div class="muted tiny">'+(st==="on"?"✓ פעיל במכשיר הזה. תקבל התראה כשנכנסת הוצאה חדשה מחצי חצי או מישראכרט.":"קבל התראה לטלפון כשנכנסת הוצאה חדשה מחצי חצי או מההודעות שלי (ישראכרט).")+'</div>'
+      +'<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="secondary" id="pushOn">'+(st==="on"?"רענון הרשמה":"הפעלת התראות")+'</button>'+(st==="on"?'<button class="secondary" id="pushTest">שלח התראת ניסיון</button>':'')+'</div>';
+    g("pushOn").onclick=async()=>{ try{ await enablePush(); flash("ההתראות הופעלו"); }catch(e){ alert("ההפעלה נכשלה: "+e.message); } renderPush(); };
+    const t=g("pushTest"); if(t) t.onclick=async()=>{ const r=await supabaseClient.functions.invoke("notify-budget",{body:{action:"test"}}); flash(r.data&&r.data.sent?"נשלחה התראת ניסיון":"לא נשלחה התראה — נסה 'רענון הרשמה'"); };
+  }
+  function addPushCard(){
+    if(g("pushCard")) return;
+    const anchor=g("cdCard"); if(!anchor) return;
+    const card=document.createElement("div"); card.className="card"; card.id="pushCard";
+    card.innerHTML='<b>🔔 התראות דחיפה להוצאות חדשות</b><div id="pushCardBody" style="margin-top:8px"></div>';
+    anchor.after(card); renderPush();
+  }
+
   // ---------- boot ----------
   function boot(){
     const pb=g("cdPill"); if(pb) pb.onclick=openReview;
     const bk=g("cdBack"); if(bk) bk.addEventListener("click",e=>{ if(e.target===bk) closeReview(); });
     let wasReady=false;
-    setInterval(()=>{ addCard(); const r=ready(); if(r&&!wasReady){ poll(); renderCard(); } if(r) listen(); wasReady=r; },2000);
+    setInterval(()=>{ addCard(); addPushCard(); const r=ready(); if(r&&!wasReady){ poll(); renderCard(); } if(r) listen(); wasReady=r; },2000);
     setInterval(()=>{ if(document.visibilityState==="visible") poll(true); },30*1000);   // safety net if realtime drops
     document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") setTimeout(()=>poll(true),1500); });
   }

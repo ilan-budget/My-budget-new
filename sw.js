@@ -1,5 +1,5 @@
 // Network-first: always fetch the latest version, fall back to cache when offline.
-const CACHE = "budget-v2";
+const CACHE = "budget-v3";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", e => {
@@ -26,4 +26,20 @@ self.addEventListener("fetch", e => {
       })
       .catch(() => caches.match(req).then(m => m || caches.match("./index.html")))
   );
+});
+
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (_) {}
+  e.waitUntil(self.registration.showNotification(d.title || "מנהל התקציב", {
+    body: d.body || "", tag: d.tag || undefined, icon: "./icon-192.png", badge: "./icon-192.png",
+    dir: "rtl", lang: "he", data: { url: d.url || "./" }
+  }));
+});
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    for (const c of list) { if ("focus" in c) return c.focus(); }
+    return self.clients.openWindow((e.notification.data && e.notification.data.url) || "./");
+  }));
 });
