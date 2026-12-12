@@ -14496,4 +14496,219 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   setTimeout(function(){try{render()}catch(e){}},1800); setTimeout(function(){try{render()}catch(e){}},6500);
 })();
 </script>
+
+<!-- ===================== הודעות ישראכרט (SMS) ← תנועות לאישור ===================== -->
+<style>
+#cdPill{position:fixed;bottom:150px;left:14px;z-index:100000;background:#B4531F;color:#fff;border:0;border-radius:999px;padding:10px 16px;font:inherit;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.25);display:none;cursor:pointer}
+#cdBack{position:fixed;inset:0;background:rgba(10,15,25,.45);z-index:100001;display:none;align-items:flex-end;justify-content:center}
+#cdBack.open{display:flex}
+#cdSheet{background:#fff;color:#1e2940;width:100%;max-width:560px;max-height:90%;overflow:auto;border-radius:20px 20px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom,0px));direction:rtl}
+#cdSheet h3{margin:0 0 4px;font-size:19px}
+#cdSheet .cd-sub{color:#66707f;font-size:14px;margin:0 0 10px}
+.cd-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;padding:12px 0;border-bottom:1px solid #e3e7e1}
+.cd-row input[type=checkbox]{width:20px;height:20px;margin-top:3px}
+.cd-row .cd-d{font-weight:700}
+.cd-row .cd-m{font-size:13px;color:#66707f}
+.cd-row .cd-w{font-size:13px;color:#a94f38;background:#fbeee9;border-radius:8px;padding:4px 8px;margin-top:6px}
+.cd-row select,.cd-row input[type=number]{margin-top:6px;width:100%;font:inherit;padding:7px 8px;border:1px solid #d5dbd3;border-radius:10px;background:#f5f7f4;box-sizing:border-box}
+.cd-line{display:flex;gap:8px;align-items:center}
+.cd-line select{flex:1 1 55%;width:auto!important;min-width:0}.cd-line input[type=number]{flex:1 1 38%;width:auto!important;min-width:90px}
+.cd-x{font:inherit;font-size:13px;border:0;background:none;color:#a94f38;text-decoration:underline;cursor:pointer;padding:4px 0;margin-top:4px}
+.cd-tag{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;margin-left:6px;background:#f3e6dc;color:#8a4a1f}
+.cd-act{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.cd-act button{flex:1;font:inherit;font-weight:700;padding:12px;border-radius:12px;border:1px solid #d5dbd3;background:#fff;color:#1e2940}
+.cd-act .cd-ok{background:#1e2940;color:#fff;border-color:#1e2940}
+.cd-act button:disabled{opacity:.5}
+.cd-err{color:#a94f38;font-size:14px;min-height:1em;margin-top:8px}
+.cd-key{direction:ltr;font-family:monospace;font-size:13px;word-break:break-all;background:#f5f7f4;border:1px solid #d5dbd3;border-radius:10px;padding:8px;margin:8px 0}
+@media (prefers-color-scheme:dark){#cdSheet{background:#1c2330;color:#e7ebf0}.cd-row{border-color:#2e3746}.cd-row select,.cd-row input[type=number],.cd-key{background:#141a24;color:#e7ebf0;border-color:#2e3746}.cd-act button{background:#1c2330;color:#e7ebf0;border-color:#2e3746}.cd-act .cd-ok{background:#e7ebf0;color:#141a24}.cd-row .cd-w{background:#3a2520}}
+</style>
+<button id="cdPill" type="button"></button>
+<div id="cdBack"><div id="cdSheet" role="dialog" aria-modal="true"></div></div>
+<script>
+(function(){
+  "use strict";
+  const g=id=>document.getElementById(id);
+  const money=n=>"₪"+Number(n||0).toLocaleString("he-IL",{maximumFractionDigits:2});
+  const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  let pending=[], busy=false, linkKey=null;
+  const KIND={purchase:"עסקה",standing_order:"הוראת קבע",other:"הודעה"};
+
+  function ready(){ try{ return !!(supabaseClient && cloudUserObj && localStorage.getItem(cloudReadyKey())==="1"); }catch(e){ return false; } }
+  function flash(m){ try{ budgetFlash(m); }catch(e){ alert(m); } }
+  function expenseCats(){
+    const set=new Set();
+    try{
+      Object.keys((state.settings&&state.settings.budgets)||{}).forEach(c=>set.add(c));
+      (state.spendee||[]).concat(state.manual||[]).forEach(x=>{ if(x&&x.type==="Expense"&&x.category) set.add(typeof mapCat==="function"?mapCat(x.category):x.category); });
+    }catch(e){}
+    return [...set].filter(Boolean).sort((a,b)=>a.localeCompare(b,"he"));
+  }
+  const mkey=m=>String(m||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+  function catMap(){ state.settings=state.settings||{}; state.settings.cardMerchantCat=state.settings.cardMerchantCat||{}; return state.settings.cardMerchantCat; }
+  function guessCat(m){
+    const list=expenseCats(), k=mkey(m); if(!k) return "";
+    const saved=catMap()[k]; if(saved&&list.includes(saved)) return saved;
+    // same merchant in earlier transactions (by the name in the note)
+    try{
+      const hit=(state.manual||[]).concat(state.spendee||[]).reverse().find(x=>x&&x.type==="Expense"&&x.category&&mkey(x.note).includes(k));
+      if(hit){ const c=typeof mapCat==="function"?mapCat(hit.category):hit.category; if(list.includes(c)) return c; }
+    }catch(e){}
+    return "";
+  }
+  function similarTx(r){
+    if(r.amount==null) return null;
+    const t=new Date(r.tx_date+"T12:00:00").getTime(), a=Math.abs(Number(r.amount));
+    try{
+      return (state.manual||[]).concat(state.spendee||[]).find(x=>{
+        if(!x||x.type!=="Expense") return false;
+        if(Math.abs(Math.abs(Number(x.amount))-a)>0.011) return false;
+        const d=new Date(String(x.date).slice(0,10)+"T12:00:00").getTime();
+        return Math.abs(d-t)<=3*86400000;
+      })||null;
+    }catch(e){ return null; }
+  }
+
+  // ---------- inbox ----------
+  async function poll(){
+    if(busy||!ready()) return;
+    busy=true;
+    try{
+      const {data,error}=await supabaseClient.from("card_inbox").select("id,sms_key,kind,card,tx_date,amount,currency,merchant,raw").eq("user_id",cloudUserObj.id).eq("status","pending").order("tx_date").order("id");
+      if(!error) pending=data||[]; else pending=[];
+    }catch(e){} finally{ busy=false; pill(); }
+  }
+  function pill(){
+    const b=g("cdPill"); if(!b) return;
+    if(!pending.length||g("cdBack").classList.contains("open")){ b.style.display="none"; return; }
+    b.textContent="💳 "+pending.length+(pending.length===1?" עסקת ישראכרט":" עסקאות ישראכרט")+" לאישור";
+    b.style.display="block";
+  }
+  function openReview(){
+    if(!pending.length) return;
+    const cats=expenseCats();
+    const rows=pending.map((r,i)=>{
+      const dd=r.tx_date?r.tx_date.slice(8,10)+"/"+r.tx_date.slice(5,7)+"/"+r.tx_date.slice(0,4):"";
+      const sim=similarTx(r), cur=guessCat(r.merchant);
+      const foreign=r.currency&&r.currency!=="ILS";
+      const needAmt=r.amount==null||foreign;
+      const opts=cats.map(c=>'<option'+(c===cur?' selected':'')+'>'+esc(c)+'</option>').join("");
+      const warn=[];
+      if(sim) warn.push("⚠️ נראית כמו הוצאה שכבר דיווחת: "+esc(String(sim.note||sim.category||""))+" · "+money(Math.abs(sim.amount))+" · "+String(sim.date).slice(8,10)+"/"+String(sim.date).slice(5,7)+" — לכן לא סומנה");
+      if(foreign) warn.push("סכום במט״ח ("+esc(r.currency)+" "+Number(r.amount).toLocaleString("he-IL")+") — הזן את הסכום בש״ח כפי שיחויב");
+      if(r.kind==="standing_order") warn.push("הוראת קבע ללא סכום בהודעה — הזן סכום, או התעלם אם היא כבר מדווחת כהוצאה קבועה");
+      if(r.kind==="other") warn.push("לא זוהה פורמט ההודעה: "+esc(String(r.raw||"").slice(0,160)));
+      const checked=(!sim&&r.kind==="purchase"&&!foreign)?" checked":"";
+      return '<div class="cd-row"><input type="checkbox" data-c="'+i+'"'+checked+'>'
+        +'<div><div><span class="cd-tag">'+KIND[r.kind]+'</span><span class="cd-d">'+esc(r.merchant||"(ללא שם בית עסק)")+'</span></div>'
+        +'<div class="cd-m">'+dd+(r.card?" · כרטיס "+esc(r.card):"")+'</div>'
+        +warn.map(w=>'<div class="cd-w">'+w+'</div>').join("")
+        +'<div class="cd-line"><select data-s="'+i+'"><option value="">בחר קטגוריה…</option>'+opts+'</select>'
+        +'<input type="number" step="0.01" min="0" inputmode="decimal" placeholder="סכום ₪" data-a="'+i+'" value="'+(needAmt?"":r.amount)+'"></div>'
+        +'<button type="button" class="cd-x" data-x="'+i+'">התעלם מהודעה זו</button></div></div>';
+    }).join("");
+    g("cdSheet").innerHTML='<h3>עסקאות ישראכרט לאישור</h3><p class="cd-sub">מההודעות שהגיעו ל"ההודעות שלי". סמן מה להכניס, בחר קטגוריה ובדוק סכום. מה שלא סומן נשאר כאן לפעם הבאה.</p>'
+      +rows+'<div class="cd-err" id="cdErr"></div><div class="cd-act"><button class="cd-ok" id="cdOk">הוסף את המסומנות</button><button id="cdLater">לא עכשיו</button></div>';
+    g("cdBack").classList.add("open"); pill();
+    g("cdLater").onclick=closeReview;
+    g("cdOk").onclick=confirmReview;
+    g("cdSheet").querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>ignoreOne(Number(b.dataset.x)));
+  }
+  function closeReview(){ g("cdBack").classList.remove("open"); pill(); }
+  async function ignoreOne(i){
+    const r=pending[i]; if(!r) return;
+    try{
+      await supabaseClient.from("card_inbox").update({status:"dismissed",decided_at:new Date().toISOString()}).eq("id",r.id);
+      pending.splice(i,1);
+      if(pending.length) openReview(); else closeReview();
+    }catch(e){ g("cdErr").textContent="משהו נכשל. נסה שוב."; }
+  }
+  async function confirmReview(){
+    const btn=g("cdOk"); g("cdErr").textContent="";
+    const chosen=[];
+    pending.forEach((r,i)=>{
+      if(!g("cdSheet").querySelector('[data-c="'+i+'"]').checked) return;
+      chosen.push({r,cat:g("cdSheet").querySelector('[data-s="'+i+'"]').value,amt:Number(g("cdSheet").querySelector('[data-a="'+i+'"]').value)});
+    });
+    if(!chosen.length){ g("cdErr").textContent="לא סומנה אף עסקה."; return; }
+    if(chosen.some(x=>!x.cat)){ g("cdErr").textContent="יש לבחור קטגוריה לכל עסקה מסומנת."; return; }
+    if(chosen.some(x=>!(x.amt>0))){ g("cdErr").textContent="יש להזין סכום תקין (מעל 0) לכל עסקה מסומנת."; return; }
+    btn.disabled=true;
+    try{
+      try{ if(typeof window.autoBackupBeforeImport==="function") window.autoBackupBeforeImport("before-card-sms"); }catch(e){}
+      state.manual=Array.isArray(state.manual)?state.manual:[];
+      chosen.forEach(({r,cat,amt})=>{
+        const note=((r.merchant||"")+" · ישראכרט"+(r.card?" "+r.card:"")).trim();
+        const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:cat,amount:-Math.round(amt*100)/100,note,source:"ידני",cardSmsId:r.sms_key};
+        state.manual.push(tx);
+        if(state.manualDeleted) delete state.manualDeleted[txSig(tx)];
+        if(mkey(r.merchant)) catMap()[mkey(r.merchant)]=cat;
+      });
+      save(); try{ render(); }catch(e){}
+      const now=new Date().toISOString();
+      for(const {r} of chosen) await supabaseClient.from("card_inbox").update({status:"added",decided_at:now}).eq("id",r.id);
+      pending=pending.filter(r=>!chosen.some(x=>x.r===r));
+      const n=chosen.length;
+      flash(n+(n===1?" עסקה נוספה":" עסקאות נוספו")+" מישראכרט");
+      if(pending.length) openReview(); else closeReview();
+    }catch(e){ g("cdErr").textContent="משהו נכשל. נסה שוב."; }
+    btn.disabled=false;
+  }
+
+  // ---------- link (settings card) ----------
+  function randomKey(){ const a=new Uint8Array(24); crypto.getRandomValues(a); return Array.from(a,b=>b.toString(16).padStart(2,"0")).join(""); }
+  async function loadLink(){
+    if(!ready()) return null;
+    const {data}=await supabaseClient.from("card_links").select("link_key").eq("user_id",cloudUserObj.id).maybeSingle();
+    linkKey=data?data.link_key:null; return linkKey;
+  }
+  async function renderCard(){
+    const box=g("cdCardBody"); if(!box) return;
+    if(!ready()){ box.innerHTML='<div class="muted tiny">צריך להיות מחובר לענן כדי לחבר את הודעות ישראכרט.</div>'; return; }
+    await loadLink();
+    if(!linkKey){
+      box.innerHTML='<div class="muted tiny">הודעות ישראכרט על עסקאות שמגיעות ל"ההודעות שלי" יופיעו כאן לאישור לפני שייכנסו כהוצאה.</div>'
+        +'<div class="row" style="margin-top:10px"><button class="secondary" id="cdMake">יצירת מפתח חיבור</button></div>';
+      g("cdMake").onclick=async()=>{
+        const {error}=await supabaseClient.from("card_links").upsert({user_id:cloudUserObj.id,link_key:randomKey()});
+        if(error){ alert("יצירת המפתח נכשלה: "+error.message); return; }
+        renderCard();
+      };
+      return;
+    }
+    box.innerHTML='<div class="muted tiny">✓ מחובר. ב"ההודעות שלי": הגדרות ← "חיבור לתקציב (ישראכרט)" ← הדבק את המפתח:</div>'
+      +'<div class="cd-key" id="cdKeyTxt">'+esc(linkKey)+'</div>'
+      +'<div class="row" style="flex-wrap:wrap;gap:8px"><button class="secondary" id="cdCopy">העתקת מפתח</button><button class="secondary" id="cdCheck">בדוק עסקאות חדשות</button><button class="secondary" id="cdUnlink">ניתוק</button></div>';
+    g("cdCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(linkKey); flash("המפתח הועתק"); }catch(e){ prompt("העתק את המפתח:",linkKey); } };
+    g("cdCheck").onclick=async()=>{ await poll(); if(pending.length) openReview(); else flash("אין עסקאות חדשות מישראכרט"); };
+    g("cdUnlink").onclick=async()=>{
+      if(!confirm("לנתק את הודעות ישראכרט? עסקאות שכבר נכנסו יישארו, וחדשות לא יגיעו.")) return;
+      await supabaseClient.from("card_links").delete().eq("user_id",cloudUserObj.id);
+      renderCard();
+    };
+  }
+  function addCard(){
+    if(g("cdCard")) return;
+    const page=g("settingsPage"); if(!page) return;
+    const card=document.createElement("div"); card.className="card"; card.id="cdCard";
+    card.innerHTML='<b>💳 ישראכרט (הודעות SMS)</b><div id="cdCardBody" style="margin-top:8px"></div>';
+    const hz=g("hzCard");
+    const anchor=hz||[...page.querySelectorAll(".card")].find(c=>c.textContent.includes("גיבוי ושחזור"));
+    if(anchor) anchor.after(card); else page.appendChild(card);
+    renderCard();
+  }
+
+  // ---------- boot ----------
+  function boot(){
+    const pb=g("cdPill"); if(pb) pb.onclick=openReview;
+    const bk=g("cdBack"); if(bk) bk.addEventListener("click",e=>{ if(e.target===bk) closeReview(); });
+    let wasReady=false;
+    setInterval(()=>{ addCard(); const r=ready(); if(r&&!wasReady){ poll(); renderCard(); } wasReady=r; },2000);
+    setInterval(poll,5*60*1000);
+    document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") setTimeout(poll,2500); });
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",()=>setTimeout(boot,400));
+  else setTimeout(boot,400);
+})();
+</script>
 </body></html>
