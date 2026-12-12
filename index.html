@@ -14570,13 +14570,26 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
 
   // ---------- inbox ----------
-  async function poll(){
+  async function poll(announce){
     if(busy||!ready()) return;
     busy=true;
     try{
       const {data,error}=await supabaseClient.from("card_inbox").select("id,sms_key,kind,card,tx_date,amount,currency,merchant,raw").eq("user_id",cloudUserObj.id).eq("status","pending").order("tx_date").order("id");
       if(!error) pending=data||[]; else pending=[];
     }catch(e){} finally{ busy=false; pill(); }
+    if(announce && pending.length>lastCount) flash("💳 עסקה חדשה מישראכרט לאישור");
+    lastCount=pending.length;
+  }
+  let rt=null, rtUser=null, lastCount=0;
+  function listen(){
+    if(!ready()||rtUser===cloudUserObj.id) return;
+    try{
+      if(rt) supabaseClient.removeChannel(rt);
+      rtUser=cloudUserObj.id;
+      rt=supabaseClient.channel("card-inbox-"+rtUser)
+        .on("postgres_changes",{event:"INSERT",schema:"public",table:"card_inbox",filter:"user_id=eq."+rtUser},()=>poll(true))
+        .subscribe();
+    }catch(e){ rtUser=null; }
   }
   function pill(){
     const b=g("cdPill"); if(!b) return;
@@ -14703,9 +14716,9 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     const pb=g("cdPill"); if(pb) pb.onclick=openReview;
     const bk=g("cdBack"); if(bk) bk.addEventListener("click",e=>{ if(e.target===bk) closeReview(); });
     let wasReady=false;
-    setInterval(()=>{ addCard(); const r=ready(); if(r&&!wasReady){ poll(); renderCard(); } wasReady=r; },2000);
-    setInterval(poll,5*60*1000);
-    document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") setTimeout(poll,2500); });
+    setInterval(()=>{ addCard(); const r=ready(); if(r&&!wasReady){ poll(); renderCard(); } if(r) listen(); wasReady=r; },2000);
+    setInterval(()=>{ if(document.visibilityState==="visible") poll(true); },30*1000);   // safety net if realtime drops
+    document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") setTimeout(()=>poll(true),1500); });
   }
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",()=>setTimeout(boot,400));
   else setTimeout(boot,400);
