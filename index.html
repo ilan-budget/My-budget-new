@@ -14511,7 +14511,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
 .cd-row .cd-m{font-size:13px;color:#66707f}
 .cd-row .cd-w{font-size:13px;color:#a94f38;background:#fbeee9;border-radius:8px;padding:4px 8px;margin-top:6px}
 .cd-row select,.cd-row input[type=number]{margin-top:6px;width:100%;font:inherit;padding:7px 8px;border:1px solid #d5dbd3;border-radius:10px;background:#f5f7f4;box-sizing:border-box}
-.cd-line{display:flex;gap:8px;align-items:center}
+.cd-pl{display:flex;gap:6px;align-items:center;font-size:13px;margin-top:8px}.cd-lnk{width:100%;margin-top:6px;min-width:0}.cd-line{display:flex;gap:8px;align-items:center}
 .cd-line select{flex:1 1 55%;width:auto!important;min-width:0}.cd-line input[type=number]{flex:1 1 38%;width:auto!important;min-width:90px}
 .cd-x{font:inherit;font-size:13px;border:0;background:none;color:#a94f38;text-decoration:underline;cursor:pointer;padding:4px 0;margin-top:4px}
 .cd-tag{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;margin-left:6px;background:#f3e6dc;color:#8a4a1f}
@@ -14569,6 +14569,47 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     }catch(e){ return null; }
   }
 
+  // ---------- planned (recurring) expenses ----------
+  function planMap(){ state.settings=state.settings||{}; state.settings.cardMerchantPlan=state.settings.cardMerchantPlan||{}; return state.settings.cardMerchantPlan; }
+  function expRules(){ return (state.recurring||[]).filter(r=>r&&r.id&&String(r.type).toLowerCase()==="expense"); }
+  function ymShift(ym,n){ let [y,m]=ym.split("-").map(Number); m+=n; while(m>12){m-=12;y++} while(m<1){m+=12;y--} return y+"-"+String(m).padStart(2,"0"); }
+  function dayMs(d){ return new Date(String(d).slice(0,10)+"T12:00:00").getTime(); }
+  // the transaction a recurring rule generated that this card charge most likely belongs to (not yet tied to a card message)
+  function ruleTx(rule,r){
+    const base=String(r.tx_date).slice(0,7), t=dayMs(r.tx_date); let best=null,bd=1e15;
+    [base,ymShift(base,-1),ymShift(base,1)].forEach(ym=>{
+      const x=(state.manual||[]).find(v=>v&&v.recKey===rule.id+"|"+ym&&!v.cardSmsId);
+      if(x){ const d=Math.abs(dayMs(x.date)-t); if(d<bd){ bd=d; best=x; } }
+    });
+    if(best&&bd<=20*864e5) return {tx:best,ym:String(best.recKey).split("|")[1]};
+    return {tx:null,ym:base};
+  }
+  function suggestRule(r){
+    const k=mkey(r.merchant), saved=k?planMap()[k]:undefined;
+    if(saved!==undefined){
+      if(saved==="") return "";
+      const id=String(saved).replace(/^r:/,""); if(expRules().some(x=>x.id===id)) return "r:"+id;
+    }
+    if(r.amount==null||(r.currency&&r.currency!=="ILS")) return null;
+    const a=Math.abs(Number(r.amount)), hits=expRules().filter(rule=>{ const f=ruleTx(rule,r); return f.tx&&Math.abs(Math.abs(Number(f.tx.amount))-a)<=0.011; });
+    return hits.length===1?"r:"+hits[0].id:null;
+  }
+  function ruleLabel(x){ return esc(x.category)+(x.note?" · "+esc(x.note):"")+" · "+money(Number(x.amount))+" · ב־"+x.day+" לחודש"; }
+  function linkOptions(r,sel){
+    let h='<option value=""'+(sel===""?" selected":"")+'>ללא שיוך ספציפי (רק לסמן כמתוכננת)</option>';
+    const rules=expRules().slice().sort((a,b)=>String(a.category).localeCompare(String(b.category),"he"));
+    if(rules.length) h+='<optgroup label="הוצאות קבועות">'+rules.map(x=>'<option value="r:'+esc(x.id)+'"'+(sel==="r:"+x.id?" selected":"")+'>'+ruleLabel(x)+'</option>').join("")+'</optgroup>';
+    const m0=String(r.tx_date).slice(0,7), ms=[m0,ymShift(m0,1),ymShift(m0,-1)];
+    const exps=(state.expectedExpenses||[]).filter(e=>e&&!e.paid&&ms.includes(e.month));
+    if(exps.length) h+='<optgroup label="הוצאות צפויות פתוחות">'+exps.map(e=>'<option value="e:'+esc(e.id)+'">'+esc(e.name||"")+" · "+money(Number(e.amount||0))+(e.dueDate?" · "+esc(e.dueDate.slice(8,10)+"/"+e.dueDate.slice(5,7)):"")+'</option>').join("")+'</optgroup>';
+    return h;
+  }
+  function syncRow(i){
+    const sh=g("cdSheet"), on=sh.querySelector('[data-p="'+i+'"]').checked, lk=sh.querySelector('[data-l="'+i+'"]').value;
+    sh.querySelector('[data-pb="'+i+'"]').style.display=on?"block":"none";
+    sh.querySelector('[data-s="'+i+'"]').style.display=(!on||lk.startsWith("e:"))?"":"none";
+  }
+
   // ---------- inbox ----------
   async function poll(announce){
     if(busy||!ready()) return;
@@ -14611,11 +14652,16 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       if(foreign) warn.push("סכום במט״ח ("+esc(r.currency)+" "+Number(r.amount).toLocaleString("he-IL")+") — הזן את הסכום בש״ח כפי שיחויב");
       if(r.kind==="standing_order") warn.push("הוראת קבע ללא סכום בהודעה — הזן סכום, או התעלם אם היא כבר מדווחת כהוצאה קבועה");
       if(r.kind==="other") warn.push("לא זוהה פורמט ההודעה: "+esc(String(r.raw||"").slice(0,160)));
-      const checked=(!sim&&r.kind==="purchase"&&!foreign)?" checked":"";
+      const sug=suggestRule(r);
+      if(sug!==null&&sug!==""){ const rr=expRules().find(x=>"r:"+x.id===sug); warn.length=0; warn.push("📌 נראית כהוצאה הקבועה: "+(rr?ruleLabel(rr):"")+" — סומנה כמתוכננת ותעדכן אותה (אפשר לבטל)"); if(r.kind==="standing_order") warn.push("הוראת קבע — הזן את הסכום החודשי"); }
+      else if(sug==="") warn.push("📌 בעבר סימנת את בית העסק הזה כהוצאה מתוכננת");
+      const checked=((!sim&&r.kind==="purchase"&&!foreign)||(sug!==null&&r.kind==="purchase"&&!foreign))?" checked":"";
       return '<div class="cd-row"><input type="checkbox" data-c="'+i+'"'+checked+'>'
         +'<div><div><span class="cd-tag">'+KIND[r.kind]+'</span><span class="cd-d">'+esc(r.merchant||"(ללא שם בית עסק)")+'</span></div>'
         +'<div class="cd-m">'+dd+(r.card?" · כרטיס "+esc(r.card):"")+'</div>'
         +warn.map(w=>'<div class="cd-w">'+w+'</div>').join("")
+        +'<label class="cd-pl"><input type="checkbox" data-p="'+i+'"'+(sug!==null?" checked":"")+'> 📌 הוצאה מתוכננת (כבר מופיעה בקבועות)</label>'
+        +'<div data-pb="'+i+'" style="display:none"><select class="cd-lnk" data-l="'+i+'">'+linkOptions(r,sug===null?"":sug)+'</select></div>'
         +'<div class="cd-line"><select data-s="'+i+'"><option value="">בחר קטגוריה…</option>'+opts+'</select>'
         +'<input type="number" step="0.01" min="0" inputmode="decimal" placeholder="סכום ₪" data-a="'+i+'" value="'+(needAmt?"":r.amount)+'"></div>'
         +'<button type="button" class="cd-x" data-x="'+i+'">התעלם מהודעה זו</button></div></div>';
@@ -14626,6 +14672,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     g("cdLater").onclick=closeReview;
     g("cdOk").onclick=confirmReview;
     g("cdSheet").querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>ignoreOne(Number(b.dataset.x)));
+    pending.forEach((r,i)=>{ const sh=g("cdSheet"); sh.querySelector('[data-p="'+i+'"]').onchange=()=>syncRow(i); sh.querySelector('[data-l="'+i+'"]').onchange=()=>syncRow(i); syncRow(i); });
   }
   function closeReview(){ g("cdBack").classList.remove("open"); pill(); }
   async function ignoreOne(i){
@@ -14638,33 +14685,74 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
   async function confirmReview(){
     const btn=g("cdOk"); g("cdErr").textContent="";
-    const chosen=[];
+    const sh=g("cdSheet"), chosen=[];
     pending.forEach((r,i)=>{
-      if(!g("cdSheet").querySelector('[data-c="'+i+'"]').checked) return;
-      chosen.push({r,cat:g("cdSheet").querySelector('[data-s="'+i+'"]').value,amt:Number(g("cdSheet").querySelector('[data-a="'+i+'"]').value)});
+      if(!sh.querySelector('[data-c="'+i+'"]').checked) return;
+      chosen.push({r,cat:sh.querySelector('[data-s="'+i+'"]').value,amt:Number(sh.querySelector('[data-a="'+i+'"]').value),
+        planned:sh.querySelector('[data-p="'+i+'"]').checked,link:sh.querySelector('[data-l="'+i+'"]').value});
     });
     if(!chosen.length){ g("cdErr").textContent="לא סומנה אף עסקה."; return; }
-    if(chosen.some(x=>!x.cat)){ g("cdErr").textContent="יש לבחור קטגוריה לכל עסקה מסומנת."; return; }
-    if(chosen.some(x=>!(x.amt>0))){ g("cdErr").textContent="יש להזין סכום תקין (מעל 0) לכל עסקה מסומנת."; return; }
+    const needCat=x=>!x.planned||x.link.startsWith("e:");
+    const needAmt=x=>!x.planned||x.link!=="";
+    if(chosen.some(x=>needCat(x)&&!x.cat)){ g("cdErr").textContent="יש לבחור קטגוריה לכל עסקה מסומנת."; return; }
+    if(chosen.some(x=>needAmt(x)&&!(x.amt>0))){ g("cdErr").textContent="יש להזין סכום תקין (מעל 0) לכל עסקה מסומנת."; return; }
     btn.disabled=true;
     try{
       try{ if(typeof window.autoBackupBeforeImport==="function") window.autoBackupBeforeImport("before-card-sms"); }catch(e){}
       state.manual=Array.isArray(state.manual)?state.manual:[];
-      chosen.forEach(({r,cat,amt})=>{
-        const note=((r.merchant||"")+" · ישראכרט"+(r.card?" "+r.card:"")).trim();
-        const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:cat,amount:-Math.round(amt*100)/100,note,source:"ידני",cardSmsId:r.sms_key};
-        state.manual.push(tx);
-        if(state.manualDeleted) delete state.manualDeleted[txSig(tx)];
-        if(mkey(r.merchant)) catMap()[mkey(r.merchant)]=cat;
+      const tomb=sig=>{ state.manualDeleted=state.manualDeleted||{}; state.manualDeleted[sig]=Date.now(); };
+      const untomb=sig=>{ if(state.manualDeleted) delete state.manualDeleted[sig]; };
+      const decided=[]; let nNew=0,nPlan=0;
+      chosen.forEach(({r,cat,amt,planned,link})=>{
+        const cardNote=((r.merchant||"")+" · ישראכרט"+(r.card?" "+r.card:"")).trim();
+        const k=mkey(r.merchant), a=Math.round(amt*100)/100;
+        if(!planned){
+          const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:cat,amount:-a,note:cardNote,source:"ידני",cardSmsId:r.sms_key};
+          state.manual.push(tx); untomb(txSig(tx)); nNew++;
+          if(k){ catMap()[k]=cat; delete planMap()[k]; }
+          decided.push({r,status:"added"}); return;
+        }
+        nPlan++;
+        if(link.startsWith("r:")){
+          const rule=expRules().find(x=>"r:"+x.id===link);
+          if(rule){
+            const f=ruleTx(rule,r);
+            if(f.tx){
+              const pre=txSig(f.tx);
+              f.tx.amount=-a; f.tx.date=r.tx_date+"T12:00:00"; f.tx.cardSmsId=r.sms_key;
+              if(!/ישראכרט/.test(f.tx.note||"")) f.tx.note=((f.tx.note||r.merchant||"")+" · ישראכרט"+(r.card?" "+r.card:"")).trim();
+              const ns=txSig(f.tx); if(ns!==pre) tomb(pre); untomb(ns);
+            }else{
+              const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:rule.category,amount:-a,note:rule.note?(rule.note+" · ישראכרט"+(r.card?" "+r.card:"")):cardNote,source:"ידני",recKey:rule.id+"|"+f.ym,cardSmsId:r.sms_key};
+              state.manual.push(tx); untomb(txSig(tx));
+              rule.done=Array.isArray(rule.done)?rule.done:[]; if(!rule.done.includes(f.ym)) rule.done.push(f.ym);
+            }
+            if(k) planMap()[k]="r:"+rule.id;
+            decided.push({r,status:"added"}); return;
+          }
+        }
+        if(link.startsWith("e:")){
+          const e=(state.expectedExpenses||[]).find(x=>"e:"+x.id===link);
+          const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:cat,amount:-a,note:cardNote,source:"ידני",cardSmsId:r.sms_key};
+          state.manual.push(tx); untomb(txSig(tx));
+          if(e){ e.paid=true; e.paidAt=new Date().toISOString(); try{ e.matchedTxKey=txKey(tx); }catch(_){} }
+          if(k){ catMap()[k]=cat; delete planMap()[k]; }
+          decided.push({r,status:"added"}); return;
+        }
+        // planned, no specific item: nothing to add (it is already in the books) — keep a small record for checking against the statement
+        state.cardPlanned=Array.isArray(state.cardPlanned)?state.cardPlanned:[];
+        state.cardPlanned.push({sms:r.sms_key,date:r.tx_date,amount:r.amount,merchant:r.merchant||"",at:new Date().toISOString()});
+        if(state.cardPlanned.length>300) state.cardPlanned=state.cardPlanned.slice(-300);
+        if(k) planMap()[k]="";
+        decided.push({r,status:"dismissed"});
       });
       save(); try{ render(); }catch(e){}
       const now=new Date().toISOString();
-      for(const {r} of chosen) await supabaseClient.from("card_inbox").update({status:"added",decided_at:now}).eq("id",r.id);
+      for(const d of decided) await supabaseClient.from("card_inbox").update({status:d.status,decided_at:now}).eq("id",d.r.id);
       pending=pending.filter(r=>!chosen.some(x=>x.r===r));
-      const n=chosen.length;
-      flash(n+(n===1?" עסקה נוספה":" עסקאות נוספו")+" מישראכרט");
+      flash((nNew?nNew+(nNew===1?" עסקה נוספה":" עסקאות נוספו"):"")+(nNew&&nPlan?" · ":"")+(nPlan?nPlan+(nPlan===1?" סומנה כמתוכננת":" סומנו כמתוכננות"):""));
       if(pending.length) openReview(); else closeReview();
-    }catch(e){ g("cdErr").textContent="משהו נכשל. נסה שוב."; }
+    }catch(e){ console.error(e); g("cdErr").textContent="משהו נכשל. נסה שוב."; }
     btn.disabled=false;
   }
 
