@@ -18,7 +18,7 @@ button,.filebtn{background:var(--primary);color:white;border:0;font-weight:700;c
 .kib-btn .kb-i{font-size:24px;line-height:1}.kib-btn .kb-t{display:flex;flex-direction:column;gap:2px;min-width:0}.kib-btn .kb-t b{font-size:15px}.kib-btn .kb-t small{font-size:12px;font-weight:400;opacity:.85}
 .kib-btn.alt{background:#eef0f8;color:#4b3d78}
 .kib-bar{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;margin-top:10px;border-top:1px solid var(--line);display:grid;gap:8px}
-.kib-bar .kib-main{width:100%;padding:14px;font-size:16px}.kib-sub{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kib-sub button{width:100%;padding:11px 8px}
+.kib-bar .kib-main{width:100%;padding:14px;font-size:16px}.kib-msg{background:#fee2e2;color:#991b1b;border-radius:10px;padding:9px 12px;font-size:14px;font-weight:700}.kib-miss{outline:2px solid #dc2626;outline-offset:1px;background:#fff5f5!important}.kib-sub{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kib-sub button{width:100%;padding:11px 8px}
 .filebtn input{display:none}.progress{height:9px;background:#edf0f4;border-radius:99px;overflow:hidden;margin:8px 0}.progress i{display:block;height:100%;background:var(--ok)}
 .warn i{background:var(--warn)}.bad i{background:var(--bad)}.cats{display:grid;grid-template-columns:1fr;gap:9px}.cat{border:1px solid var(--line);border-radius:13px;padding:11px}
 .rc48-cat-icon{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;background:#f1effa;margin-left:8px;font-size:14px;vertical-align:middle}
@@ -8052,12 +8052,18 @@ function renderKibbutzInvoicePreview(inv){
    </div>`;
  }).join("");
  $("kibbutzInvoicePreview").innerHTML=`<div style="margin-top:10px"><b>${inv.kind||"חשבונית"} מתאריך ${inv.iso.split("-").reverse().join("/")}</b> · ${inv.items.length} שורות · ₪${sum.toFixed(2)}</div>${warn}${rowsHtml}
-   <div id="kibInvSum" class="muted tiny" style="margin-top:8px"></div><div class="kib-bar"><button type="button" id="kibInvApply" class="kib-main">✓ הוסף לתנועות</button><div class="kib-sub"><button type="button" class="secondary" id="kibInvRules">שמור כללים בלבד</button><button type="button" class="secondary" id="kibInvCancel">ביטול</button></div></div>`;
+   <div id="kibInvSum" class="muted tiny" style="margin-top:8px"></div><div class="kib-bar"><div id="kibInvMsg" class="kib-msg" style="display:none"></div><button type="button" id="kibInvApply" class="kib-main">✓ הוסף לתנועות</button><div class="kib-sub"><button type="button" class="secondary" id="kibInvRules">שמור כללים בלבד</button><button type="button" class="secondary" id="kibInvCancel">ביטול</button></div></div>`;
  $("kibInvCancel").onclick=()=>{_kibInv=null;$("kibbutzInvoicePreview").innerHTML=""};
  $("kibInvApply").onclick=applyKibbutzInvoice;
  $("kibInvRules").onclick=saveKibbutzRulesOnly;
- $("kibbutzInvoicePreview").onchange=kibUpdateSum;
+ $("kibbutzInvoicePreview").onchange=e=>{ if(e.target&&e.target.classList) e.target.classList.remove("kib-miss"); kibMsg(""); kibUpdateSum(); };
  kibUpdateSum();
+}
+function kibMsg(t){ const m=$("kibInvMsg"); if(!m) return; m.textContent=t; m.style.display=t?"block":"none"; }
+function kibMarkMissing(sels){
+ const miss=sels.filter(s=>!s.value); sels.forEach(s=>s.classList.toggle("kib-miss",!s.value));
+ if(miss.length){ kibMsg(`נשארו ${miss.length} שורות בלי קטגוריה — בחר לכל שורה קטגוריה (או "לא לספור")`); try{ miss[0].scrollIntoView({block:"center",behavior:"smooth"}); }catch(e){} }
+ return miss.length;
 }
 function kibUpdateSum(){
  const inv=_kibInv, el=$("kibInvSum"); if(!inv||!el) return;
@@ -8072,7 +8078,7 @@ function saveKibbutzRulesOnly(){
  state.kibbutzRules=state.kibbutzRules||{};
  let n=0;
  inv.items.forEach((it,i)=>{const v=sels[i]&&sels[i].value; if(v){state.kibbutzRules[kibRuleKey(it.desc)]=v;n++}});
- if(!n) return alert("לא נבחרה אף קטגוריה.");
+ if(!n){ kibMsg("לא נבחרה אף קטגוריה."); return; }
  save();
  _kibInv=null; $("kibbutzInvoicePreview").innerHTML="";
  const st=$("kibbutzImportStatus"); if(st) st.textContent=`נשמרו ${n} כללים. לא נוספו תנועות.`;
@@ -8080,12 +8086,12 @@ function saveKibbutzRulesOnly(){
 function applyKibbutzInvoice(){
  const inv=_kibInv; if(!inv) return;
  const sels=[...document.querySelectorAll("#kibbutzInvoicePreview select[data-kib]")];
- if(sels.some(s=>!s.value)) return alert("יש לבחור קטגוריה לכל השורות.");
+ if(kibMarkMissing(sels)) return;
  state.manual=Array.isArray(state.manual)?state.manual:[];
  state.kibbutzRules=state.kibbutzRules||{};
  const ym=inv.iso.slice(0,7);
  const sameMonth=state.manual.filter(x=>x.source==="קיבוץ"&&(x.date||"").slice(0,7)===ym).length;
- if(sameMonth && !confirm(`כבר יש ${sameMonth} תנועות קיבוץ בחודש הזה (אולי מייבוא CSV). להוסיף את החשבונית בכל זאת?`)) return;
+ if(sameMonth && !inv._ack){ inv._ack=true; kibMsg(`⚠️ כבר יש ${sameMonth} תנועות קיבוץ בחודש הזה (אולי מייבוא קודם). לחץ שוב על "הוסף לתנועות" כדי להוסיף בכל זאת.`); const b=$("kibInvApply"); if(b) b.textContent="הוסף בכל זאת ✓"; return; }
  const imported=[]; let skipped=0, total=0, excluded=0; const eduLines=[]; const igroups={};
  inv.items.forEach((it,i)=>{
    const cat=sels[i].value;
