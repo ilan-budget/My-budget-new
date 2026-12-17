@@ -5397,9 +5397,34 @@ function kibbutzCommitGroups(groups){
  });
  return res;
 }
+/* ייבוא PDF: תנועה נפרדת לכל שורה (כדי שאפשר לפתוח את הקטגוריה ולראות את הפירוט).
+   קטגוריה שכבר קיימת באותו חודש: סכום זהה ואותו מספר שורות — דולג; סכום זהה אך תנועה מקובצת — מוחלפת בפירוט (הסכום לא משתנה);
+   סכום שונה — דולג והוצג בהודעה כדי לא לספור פעמיים. */
+function kibbutzCommitLines(lines){
+ const res={added:0,merged:0,same:0,conflicts:[],total:0,lines:0};
+ state.manual=Array.isArray(state.manual)?state.manual:[];
+ state.manualDeleted=state.manualDeleted||{};
+ const groups=new Map();
+ lines.forEach(l=>{ const a=Math.round(Math.abs(l.amount)*100)/100; if(!(a>0)) return; const k=l.date.slice(0,7)+"|"+mapCat(l.category); if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(Object.assign({},l,{amount:a})); });
+ groups.forEach((ls,k)=>{
+   const [mk,cat]=k.split("|"), sum=Math.round(ls.reduce((a,l)=>a+l.amount,0)*100)/100;
+   const ex=state.manual.filter(x=>x&&x.source==="קיבוץ"&&String(x.type).toLowerCase()==="expense"&&(x.date||"").slice(0,7)===mk&&mapCat(x.category)===cat);
+   const exSum=Math.round(ex.reduce((a,x)=>a+Math.abs(Number(x.amount)||0),0)*100)/100;
+   if(ex.length){
+     if(Math.abs(exSum-sum)>=0.015){ res.conflicts.push(`${ls[0].category} ${mk.slice(5)}/${mk.slice(0,4)}: קיים ₪${exSum.toFixed(2)}, בקובץ ₪${sum.toFixed(2)}`); return; }
+     if(ex.length===ls.length){ res.same++; return; }
+     const rm=new Set(ex); ex.forEach(x=>{ state.manualDeleted[txSig(x)]=Date.now(); }); state.manual=state.manual.filter(x=>!rm.has(x)); res.merged++;
+   }else{ res.added++; res.total+=sum; }
+   ls.forEach(l=>{
+     const tx={date:l.date+"T12:00:00",type:"Expense",category:l.category,amount:-l.amount,note:l.desc||("קיבוץ "+mk.slice(5)+"/"+mk.slice(0,4)),source:"קיבוץ"};
+     state.manual.push(tx); delete state.manualDeleted[txSig(tx)]; res.lines++;
+   });
+ });
+ return res;
+}
 function kibbutzStatusText(r,prefix){
  return prefix+`: ${r.added} קטגוריות נוספו בסך ₪${r.total.toFixed(2)}`
-  +(r.merged?`, ${r.merged} אוחדו מפירוט שורות לסכום אחד`:"")
+  +(r.merged?(r.lines!==undefined?`, ${r.merged} קטגוריות פורטו לשורות (הסכום לא השתנה)`:`, ${r.merged} אוחדו מפירוט שורות לסכום אחד`):"")
   +(r.same?`, ${r.same} כבר היו קיימות`:"")
   +(r.conflicts.length?`. ⚠️ דולגו בגלל סכום שונה מהקיים (נדרשת בדיקה): ${r.conflicts.join("; ")}`:"");
 }
@@ -8016,7 +8041,7 @@ function parseKibbutzReport(rows){
    const desc=t.slice(0,-1).filter(s=>!amt.test(s)&&!per.test(s)).reverse().join(" ").replace(/\s+/g," ").trim();
    if(!desc) return;
    const iso="20"+m[3]+"-"+m[2]+"-"+m[1]; if(iso>maxIso) maxIso=iso;
-   items.push({desc,total:-a,period:m[2]+"/"+m[3]});
+   items.push({desc,total:-a,period:m[2]+"/"+m[3],date:iso});
  });
  return {items,iso:maxIso,declared,kind:"דו\"ח תנועות",credits};
 }
@@ -8092,17 +8117,15 @@ function applyKibbutzInvoice(){
  const ym=inv.iso.slice(0,7);
  const sameMonth=state.manual.filter(x=>x.source==="קיבוץ"&&(x.date||"").slice(0,7)===ym).length;
  if(sameMonth && !inv._ack){ inv._ack=true; kibMsg(`⚠️ כבר יש ${sameMonth} תנועות קיבוץ בחודש הזה (אולי מייבוא קודם). לחץ שוב על "הוסף לתנועות" כדי להוסיף בכל זאת.`); const b=$("kibInvApply"); if(b) b.textContent="הוסף בכל זאת ✓"; return; }
- const imported=[]; let skipped=0, total=0, excluded=0; const eduLines=[]; const igroups={};
+ let excluded=0; const eduLines=[]; const klines=[];
  inv.items.forEach((it,i)=>{
    const cat=sels[i].value;
    state.kibbutzRules[kibRuleKey(it.desc)]=cat;
    if(cat==="__skip__"){excluded++;return}
    if(mapCat(cat)==="הוצאות חינוך"){ eduLines.push({desc:norm(it.desc.replace(/\d{1,2}\/\d{2}\b/g,"")),amount:Math.abs(it.total)}); return; }
-   const gk=mapCat(cat);
-   const g=igroups[gk]||(igroups[gk]={date:inv.iso,category:cat,sum:0});
-   g.sum+=Math.abs(it.total);
+   klines.push({date:it.date||inv.iso,category:cat,amount:Math.abs(it.total),desc:norm(it.desc)});
  });
- const cres=kibbutzCommitGroups(Object.values(igroups));
+ const cres=kibbutzCommitLines(klines);
  state.lastKibbutzImport={when:new Date().toISOString(),count:cres.added,skipped:cres.same,totalNet:Number(cres.total.toFixed(2))};
  if(eduLines.length){ try{ window.eduIntake(ym,eduLines); }catch(e){ console.warn("eduIntake",e); } }
  save(); buildMonths(); render();
