@@ -7995,6 +7995,26 @@ function parseKibbutzRows(rows){
  else if(items[0]){const [m,y]=items[0].period.split("/");iso=`20${y}-${m}-${String(new Date(2000+Number(y),Number(m),0).getDate()).padStart(2,"0")}`}
  return {items,iso,declared};
 }
+// "דו"ח תנועות" (account movements report): rows are  date | item | amount (negative = charge) [| quantity]
+function parseKibbutzReport(rows){
+ const amt=/^-?[\d,]+\.\d{2}$/, dt=/^(\d{2})\/(\d{2})\/(\d{2})$/, per=/^\d{2}\/\d{2}$/, num=s=>Number(s.replace(/,/g,""));
+ let section="", declared=null, credits=0, maxIso=""; const items=[];
+ rows.forEach(t=>{
+   if(t.some(s=>/^סה.?כ/.test(s))) return;
+   if(t.some(s=>s.includes("סך תנועות החודש"))){ const a=t.find(s=>amt.test(s)); if(a) declared=Math.abs(num(a)); return; }
+   const last=t[t.length-1], m=dt.exec(last||"");
+   if(!m){ if(t.length===1&&!/\d/.test(t[0])) section=t[0]; return; }
+   const nums=t.slice(0,-1).filter(s=>amt.test(s));
+   if(!nums.length||/גביה|תשלום/.test(section)) return;
+   const a=num(nums[nums.length-1]);              // the amount sits next to the item; an earlier number is the quantity
+   if(a>=0){ credits++; return; }
+   const desc=t.slice(0,-1).filter(s=>!amt.test(s)&&!per.test(s)).reverse().join(" ").replace(/\s+/g," ").trim();
+   if(!desc) return;
+   const iso="20"+m[3]+"-"+m[2]+"-"+m[1]; if(iso>maxIso) maxIso=iso;
+   items.push({desc,total:-a,period:m[2]+"/"+m[3]});
+ });
+ return {items,iso:maxIso,declared,kind:"דו\"ח תנועות",credits};
+}
 async function parseKibbutzInvoice(file){
  await loadPdfJs();
  const doc=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
@@ -8008,8 +8028,9 @@ async function parseKibbutzInvoice(file){
    });
    lines.forEach(l=>rows.push(l.t.sort((a,b)=>a.x-b.x).map(o=>o.s)));
  }
- const r=parseKibbutzRows(rows);
- if(!r.items.length||!r.iso) throw Error("לא זוהו שורות חשבונית. נסה קובץ אחר.");
+ const isReport=rows.some(t=>t.some(s=>/דו.?ח תנועות|פירוט התנועות/.test(s)));
+ const r=isReport?parseKibbutzReport(rows):parseKibbutzRows(rows);
+ if(!r.items.length||!r.iso) throw Error("לא זוהו שורות בקובץ. נסה קובץ אחר.");
  return r;
 }
 function renderKibbutzInvoicePreview(inv){
@@ -8017,7 +8038,7 @@ function renderKibbutzInvoicePreview(inv){
  const rules=state.kibbutzRules||{};
  const cats=KIB_CATS_FIRST.concat(Object.keys((state.settings&&state.settings.budgets)||{}).filter(c=>!KIB_CATS_FIRST.includes(c)));
  const sum=inv.items.reduce((a,i)=>a+i.total,0);
- const warn=(inv.declared!=null&&Math.abs(inv.declared-sum)>0.015)?`<div style="color:#b91c1c;font-weight:800;margin:6px 0">⚠️ סכום השורות ₪${sum.toFixed(2)} שונה מסה"כ החשבונית ₪${inv.declared.toFixed(2)} — בדוק לפני אישור</div>`:"";
+ const warn=(inv.declared!=null&&Math.abs(inv.declared-sum)>0.015)?`<div style="color:#b91c1c;font-weight:800;margin:6px 0">⚠️ סכום השורות ₪${sum.toFixed(2)} שונה מסה"כ הקובץ ₪${inv.declared.toFixed(2)} — בדוק לפני אישור</div>`:"";
  const rowsHtml=inv.items.map((it,i)=>{
    const k=kibRuleKey(it.desc), sel=/אופק|גוונים|מרחב|נעורים/.test(it.desc)?"הוצאות חינוך":(rules[k]||"");
    return `<div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid rgba(128,128,128,.25)">
@@ -8025,7 +8046,7 @@ function renderKibbutzInvoicePreview(inv){
      <select data-kib="${i}" style="min-width:150px"><option value="">בחר קטגוריה…</option><option value="__skip__"${sel==="__skip__"?" selected":""}>⛔ לא לספור (מדווח באפליקציה)</option>${cats.map(c=>`<option value="${kibEsc(c)}"${c===sel?" selected":""}>${kibEsc(c)}</option>`).join("")}</select>
    </div>`;
  }).join("");
- $("kibbutzInvoicePreview").innerHTML=`<div style="margin-top:10px"><b>חשבונית מתאריך ${inv.iso.split("-").reverse().join("/")}</b> · ${inv.items.length} שורות · ₪${sum.toFixed(2)}</div>${warn}${rowsHtml}
+ $("kibbutzInvoicePreview").innerHTML=`<div style="margin-top:10px"><b>${inv.kind||"חשבונית"} מתאריך ${inv.iso.split("-").reverse().join("/")}</b> · ${inv.items.length} שורות · ₪${sum.toFixed(2)}</div>${warn}${rowsHtml}
    <div id="kibInvSum" class="muted tiny" style="margin-top:8px"></div><div style="display:flex;gap:8px;margin-top:10px"><button type="button" id="kibInvApply">הוסף לתנועות</button><button type="button" class="secondary" id="kibInvRules">שמור כללים בלבד</button><button type="button" class="secondary" id="kibInvCancel">ביטול</button></div>`;
  $("kibInvCancel").onclick=()=>{_kibInv=null;$("kibbutzInvoicePreview").innerHTML=""};
  $("kibInvApply").onclick=applyKibbutzInvoice;
