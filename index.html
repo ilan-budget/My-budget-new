@@ -14,6 +14,11 @@ h1{margin:0;font-size:24px}.sub{opacity:.9;margin-top:5px}.card{background:var(-
 .kpi small,.muted{color:var(--muted)}.kpi b{display:block;font-size:23px;margin-top:3px}
 button,.filebtn,select,input{border-radius:10px;border:1px solid var(--line);padding:10px 12px;font-size:14px}
 button,.filebtn{background:var(--primary);color:white;border:0;font-weight:700;cursor:pointer}.secondary{background:#eef0f8;color:#4b3d78}.danger{background:#fee2e2;color:#991b1b}
+.kib-btn{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;margin-top:8px;text-align:right;padding:12px 14px}
+.kib-btn .kb-i{font-size:24px;line-height:1}.kib-btn .kb-t{display:flex;flex-direction:column;gap:2px;min-width:0}.kib-btn .kb-t b{font-size:15px}.kib-btn .kb-t small{font-size:12px;font-weight:400;opacity:.85}
+.kib-btn.alt{background:#eef0f8;color:#4b3d78}
+.kib-bar{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;margin-top:10px;border-top:1px solid var(--line);display:grid;gap:8px}
+.kib-bar .kib-main{width:100%;padding:14px;font-size:16px}.kib-sub{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kib-sub button{width:100%;padding:11px 8px}
 .filebtn input{display:none}.progress{height:9px;background:#edf0f4;border-radius:99px;overflow:hidden;margin:8px 0}.progress i{display:block;height:100%;background:var(--ok)}
 .warn i{background:var(--warn)}.bad i{background:var(--bad)}.cats{display:grid;grid-template-columns:1fr;gap:9px}.cat{border:1px solid var(--line);border-radius:13px;padding:11px}
 .rc48-cat-icon{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;background:#f1effa;margin-left:8px;font-size:14px;vertical-align:middle}
@@ -3296,10 +3301,10 @@ completion is excluded from all analytical totals, preventing double-counting.
  <div class="card" id="kibbutzImportCard">
    <b>ייבוא הוצאות קיבוץ</b>
    <div class="muted tiny" style="margin:6px 0 10px">נוסף לתנועות הקיימות, לא מוחק תנועות קיימות</div>
-   <label class="filebtn">ייבוא CSV / Excel הוצאות קיבוץ
+   <label class="filebtn kib-btn"><span class="kb-i">📊</span><span class="kb-t"><b>ייבוא Excel / CSV</b><small>קובץ הוצאות קיבוץ עם קטגוריות</small></span>
      <input id="kibbutzCsvFile" type="file" accept=".csv,text/csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
    </label>
-   <label class="filebtn" style="margin-top:8px">ייבוא חשבונית קיבוץ (PDF)
+   <label class="filebtn kib-btn alt"><span class="kb-i">📄</span><span class="kb-t"><b>ייבוא PDF מהקיבוץ</b><small>חשבונית או דו"ח תנועות</small></span>
      <input id="kibbutzInvoiceFile" type="file" accept=".pdf,application/pdf">
    </label>
    <div id="kibbutzInvoicePreview"></div>
@@ -8047,7 +8052,7 @@ function renderKibbutzInvoicePreview(inv){
    </div>`;
  }).join("");
  $("kibbutzInvoicePreview").innerHTML=`<div style="margin-top:10px"><b>${inv.kind||"חשבונית"} מתאריך ${inv.iso.split("-").reverse().join("/")}</b> · ${inv.items.length} שורות · ₪${sum.toFixed(2)}</div>${warn}${rowsHtml}
-   <div id="kibInvSum" class="muted tiny" style="margin-top:8px"></div><div style="display:flex;gap:8px;margin-top:10px"><button type="button" id="kibInvApply">הוסף לתנועות</button><button type="button" class="secondary" id="kibInvRules">שמור כללים בלבד</button><button type="button" class="secondary" id="kibInvCancel">ביטול</button></div>`;
+   <div id="kibInvSum" class="muted tiny" style="margin-top:8px"></div><div class="kib-bar"><button type="button" id="kibInvApply" class="kib-main">✓ הוסף לתנועות</button><div class="kib-sub"><button type="button" class="secondary" id="kibInvRules">שמור כללים בלבד</button><button type="button" class="secondary" id="kibInvCancel">ביטול</button></div></div>`;
  $("kibInvCancel").onclick=()=>{_kibInv=null;$("kibbutzInvoicePreview").innerHTML=""};
  $("kibInvApply").onclick=applyKibbutzInvoice;
  $("kibInvRules").onclick=saveKibbutzRulesOnly;
