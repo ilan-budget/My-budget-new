@@ -3624,7 +3624,7 @@ async function cloudChangePassword(){
 }
 window.cloudTogglePwBox=cloudTogglePwBox; window.cloudChangePassword=cloudChangePassword;
 async function cloudLogout(){
- if(supabaseClient) await supabaseClient.auth.signOut();
+ if(supabaseClient) await supabaseClient.auth.signOut({ scope: 'local' });
  cloudUserObj=null;cloudRowId=null;unsubscribeCloudRealtime();updateCloudUI();setCloudStatus("התנתקת מהענן.","warn");
 }
 async function onCloudSignedIn(user){
