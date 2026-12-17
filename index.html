@@ -8142,6 +8142,22 @@ $("kibbutzInvoiceFile").onchange=async e=>{
  finally{e.target.value=""}
 };
 
+// status line of the kibbutz card: shows what was really imported (latest month + when) instead of a fixed "nothing imported" text
+function kibRefreshStatus(){
+ try{
+   const el=$("kibbutzImportStatus"); if(!el||typeof state==="undefined"||!state) return;
+   const def="טרם יובא קובץ קיבוץ.";
+   if(!(el.textContent===def||(el.dataset.auto&&el.textContent===el.dataset.auto))) return;
+   const ms=(state.manual||[]).filter(x=>x&&x.source==="קיבוץ"&&String(x.type).toLowerCase()==="expense").map(x=>String(x.date||"").slice(0,7)).filter(Boolean).sort();
+   if(!ms.length) return;
+   const last=ms[ms.length-1], w=state.lastKibbutzImport&&state.lastKibbutzImport.when;
+   let t="הקובץ האחרון שיובא: חודש "+last.slice(5)+"/"+last.slice(0,4);
+   if(w){ const d=new Date(w); if(!isNaN(d)) t+=" (יובא ב־"+d.toLocaleDateString("he-IL")+")"; }
+   el.textContent=t; el.dataset.auto=t;
+ }catch(e){}
+}
+setInterval(kibRefreshStatus,3000); setTimeout(kibRefreshStatus,1500);
+
 /* === Quick add: manual expense entry (Spendee-style) === */
 (function(){
  const css=`
