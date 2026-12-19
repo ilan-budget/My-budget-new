@@ -14641,6 +14641,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
 
   // ---------- planned (recurring) expenses ----------
+  function issuerName(r){ return r&&r.issuer==="max"?"מקס":"ישראכרט"; }
   function planMap(){ state.settings=state.settings||{}; state.settings.cardMerchantPlan=state.settings.cardMerchantPlan||{}; return state.settings.cardMerchantPlan; }
   function expRules(){ return (state.recurring||[]).filter(r=>r&&r.id&&String(r.type).toLowerCase()==="expense"); }
   function ymShift(ym,n){ let [y,m]=ym.split("-").map(Number); m+=n; while(m>12){m-=12;y++} while(m<1){m+=12;y--} return y+"-"+String(m).padStart(2,"0"); }
@@ -14686,10 +14687,10 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     if(busy||!ready()) return;
     busy=true;
     try{
-      const {data,error}=await supabaseClient.from("card_inbox").select("id,sms_key,kind,card,tx_date,amount,currency,merchant,raw").eq("user_id",cloudUserObj.id).eq("status","pending").order("tx_date").order("id");
+      const {data,error}=await supabaseClient.from("card_inbox").select("id,sms_key,kind,card,tx_date,amount,currency,merchant,raw,issuer").eq("user_id",cloudUserObj.id).eq("status","pending").order("tx_date").order("id");
       if(!error) pending=data||[]; else pending=[];
     }catch(e){} finally{ busy=false; pill(); }
-    if(announce && pending.length>lastCount) flash("💳 עסקה חדשה מישראכרט לאישור");
+    if(announce && pending.length>lastCount) flash("💳 עסקה חדשה מכרטיס אשראי לאישור");
     lastCount=pending.length;
   }
   let rt=null, rtUser=null, lastCount=0;
@@ -14706,7 +14707,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   function pill(){
     const b=g("cdPill"); if(!b) return;
     if(!pending.length||g("cdBack").classList.contains("open")){ b.style.display="none"; return; }
-    b.textContent="💳 "+pending.length+(pending.length===1?" עסקת ישראכרט":" עסקאות ישראכרט")+" לאישור";
+    b.textContent="💳 "+pending.length+(pending.length===1?" עסקת אשראי":" עסקאות אשראי")+" לאישור";
     b.style.display="block";
   }
   function openReview(){
@@ -14729,7 +14730,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       const checked=((!sim&&r.kind==="purchase"&&!foreign)||(sug!==null&&r.kind==="purchase"&&!foreign))?" checked":"";
       return '<div class="cd-row"><input type="checkbox" data-c="'+i+'"'+checked+'>'
         +'<div><div><span class="cd-tag">'+KIND[r.kind]+'</span><span class="cd-d">'+esc(r.merchant||"(ללא שם בית עסק)")+'</span></div>'
-        +'<div class="cd-m">'+dd+(r.card?" · כרטיס "+esc(r.card):"")+'</div>'
+        +'<div class="cd-m">'+dd+" · "+issuerName(r)+(r.card?" "+esc(r.card):"")+'</div>'
         +warn.map(w=>'<div class="cd-w">'+w+'</div>').join("")
         +'<label class="cd-pl"><input type="checkbox" data-p="'+i+'"'+(sug!==null?" checked":"")+'> 📌 הוצאה מתוכננת (כבר מופיעה בקבועות)</label>'
         +'<div data-pb="'+i+'" style="display:none"><select class="cd-lnk" data-l="'+i+'">'+linkOptions(r,sug===null?"":sug)+'</select></div>'
@@ -14737,7 +14738,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         +'<input type="number" step="0.01" min="0" inputmode="decimal" placeholder="סכום ₪" data-a="'+i+'" value="'+(needAmt?"":r.amount)+'"></div>'
         +'<button type="button" class="cd-x" data-x="'+i+'">התעלם מהודעה זו</button></div></div>';
     }).join("");
-    g("cdSheet").innerHTML='<h3>עסקאות ישראכרט לאישור</h3><p class="cd-sub">מההודעות שהגיעו ל"ההודעות שלי". סמן מה להכניס, בחר קטגוריה ובדוק סכום. מה שלא סומן נשאר כאן לפעם הבאה.</p>'
+    g("cdSheet").innerHTML='<h3>עסקאות אשראי לאישור</h3><p class="cd-sub">מההודעות שהגיעו ל"ההודעות שלי". סמן מה להכניס, בחר קטגוריה ובדוק סכום. מה שלא סומן נשאר כאן לפעם הבאה.</p>'
       +rows+'<div class="cd-err" id="cdErr"></div><div class="cd-act"><button class="cd-ok" id="cdOk">הוסף את המסומנות</button><button id="cdLater">לא עכשיו</button></div>';
     g("cdBack").classList.add("open"); pill();
     g("cdLater").onclick=closeReview;
@@ -14775,7 +14776,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       const untomb=sig=>{ if(state.manualDeleted) delete state.manualDeleted[sig]; };
       const decided=[]; let nNew=0,nPlan=0;
       chosen.forEach(({r,cat,amt,planned,link})=>{
-        const cardNote=((r.merchant||"")+" · ישראכרט"+(r.card?" "+r.card:"")).trim();
+        const cardNote=((r.merchant||"")+" · "+issuerName(r)+(r.card?" "+r.card:"")).trim();
         const k=mkey(r.merchant), a=Math.round(amt*100)/100;
         if(!planned){
           const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:cat,amount:-a,note:cardNote,source:"ידני",cardSmsId:r.sms_key};
@@ -14791,10 +14792,10 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
             if(f.tx){
               const pre=txSig(f.tx);
               f.tx.amount=-a; f.tx.date=r.tx_date+"T12:00:00"; f.tx.cardSmsId=r.sms_key;
-              if(!/ישראכרט/.test(f.tx.note||"")) f.tx.note=((f.tx.note||r.merchant||"")+" · ישראכרט"+(r.card?" "+r.card:"")).trim();
+              if(!/ישראכרט|מקס/.test(f.tx.note||"")) f.tx.note=((f.tx.note||r.merchant||"")+" · "+issuerName(r)+(r.card?" "+r.card:"")).trim();
               const ns=txSig(f.tx); if(ns!==pre) tomb(pre); untomb(ns);
             }else{
-              const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:rule.category,amount:-a,note:rule.note?(rule.note+" · ישראכרט"+(r.card?" "+r.card:"")):cardNote,source:"ידני",recKey:rule.id+"|"+f.ym,cardSmsId:r.sms_key};
+              const tx={date:r.tx_date+"T12:00:00",type:"Expense",category:rule.category,amount:-a,note:rule.note?(rule.note+" · "+issuerName(r)+(r.card?" "+r.card:"")):cardNote,source:"ידני",recKey:rule.id+"|"+f.ym,cardSmsId:r.sms_key};
               state.manual.push(tx); untomb(txSig(tx));
               rule.done=Array.isArray(rule.done)?rule.done:[]; if(!rule.done.includes(f.ym)) rule.done.push(f.ym);
             }
@@ -14836,10 +14837,10 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
   async function renderCard(){
     const box=g("cdCardBody"); if(!box) return;
-    if(!ready()){ box.innerHTML='<div class="muted tiny">צריך להיות מחובר לענן כדי לחבר את הודעות ישראכרט.</div>'; return; }
+    if(!ready()){ box.innerHTML='<div class="muted tiny">צריך להיות מחובר לענן כדי לחבר את הודעות כרטיסי האשראי.</div>'; return; }
     await loadLink();
     if(!linkKey){
-      box.innerHTML='<div class="muted tiny">הודעות ישראכרט על עסקאות שמגיעות ל"ההודעות שלי" יופיעו כאן לאישור לפני שייכנסו כהוצאה.</div>'
+      box.innerHTML='<div class="muted tiny">הודעות ישראכרט ומקס על עסקאות שמגיעות ל"ההודעות שלי" יופיעו כאן לאישור לפני שייכנסו כהוצאה.</div>'
         +'<div class="row" style="margin-top:10px"><button class="secondary" id="cdMake">יצירת מפתח חיבור</button></div>';
       g("cdMake").onclick=async()=>{
         const {error}=await supabaseClient.from("card_links").upsert({user_id:cloudUserObj.id,link_key:randomKey()});
@@ -14848,11 +14849,11 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       };
       return;
     }
-    box.innerHTML='<div class="muted tiny">✓ מחובר. ב"ההודעות שלי": הגדרות ← "חיבור לתקציב (ישראכרט)" ← הדבק את המפתח:</div>'
+    box.innerHTML='<div class="muted tiny">✓ מחובר. ב"ההודעות שלי": הגדרות ← "חיבור לתקציב (ישראכרט ומקס)" ← הדבק את המפתח:</div>'
       +'<div class="cd-key" id="cdKeyTxt">'+esc(linkKey)+'</div>'
       +'<div class="row" style="flex-wrap:wrap;gap:8px"><button class="secondary" id="cdCopy">העתקת מפתח</button><button class="secondary" id="cdCheck">בדוק עסקאות חדשות</button><button class="secondary" id="cdUnlink">ניתוק</button></div>';
     g("cdCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(linkKey); flash("המפתח הועתק"); }catch(e){ prompt("העתק את המפתח:",linkKey); } };
-    g("cdCheck").onclick=async()=>{ await poll(); if(pending.length) openReview(); else flash("אין עסקאות חדשות מישראכרט"); };
+    g("cdCheck").onclick=async()=>{ await poll(); if(pending.length) openReview(); else flash("אין עסקאות חדשות מכרטיסי אשראי"); };
     g("cdUnlink").onclick=async()=>{
       if(!confirm("לנתק את הודעות ישראכרט? עסקאות שכבר נכנסו יישארו, וחדשות לא יגיעו.")) return;
       await supabaseClient.from("card_links").delete().eq("user_id",cloudUserObj.id);
@@ -14863,7 +14864,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     if(g("cdCard")) return;
     const page=g("settingsPage"); if(!page) return;
     const card=document.createElement("div"); card.className="card"; card.id="cdCard";
-    card.innerHTML='<b>💳 ישראכרט (הודעות SMS)</b><div id="cdCardBody" style="margin-top:8px"></div>';
+    card.innerHTML='<b>💳 כרטיסי אשראי — ישראכרט ומקס (הודעות SMS)</b><div id="cdCardBody" style="margin-top:8px"></div>';
     const hz=g("hzCard");
     const anchor=hz||[...page.querySelectorAll(".card")].find(c=>c.textContent.includes("גיבוי ושחזור"));
     if(anchor) anchor.after(card); else page.appendChild(card);
@@ -14915,7 +14916,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     box.dataset.k=st+"|"+srv;
     if(st==="unsupported"){ box.innerHTML='<div class="muted tiny">הדפדפן הזה לא תומך בהתראות דחיפה. באייפון צריך קודם "הוסף למסך הבית".</div>'; return; }
     if(st==="denied"){ box.innerHTML='<div class="muted tiny">ההתראות חסומות לאתר הזה. יש לאפשר אותן בהגדרות הדפדפן/האפליקציה ואז לנסות שוב.</div>'; return; }
-    box.innerHTML='<div class="muted tiny">'+(st==="on"?"✓ פעיל במכשיר הזה. תקבל התראה כשנכנסת הוצאה חדשה מחצי חצי או מישראכרט.":"קבל התראה לטלפון כשנכנסת הוצאה חדשה מחצי חצי או מההודעות שלי (ישראכרט).")+'</div>'
+    box.innerHTML='<div class="muted tiny">'+(st==="on"?"✓ פעיל במכשיר הזה. תקבל התראה כשנכנסת הוצאה חדשה מחצי חצי או מכרטיס אשראי.":"קבל התראה לטלפון כשנכנסת הוצאה חדשה מחצי חצי או מההודעות שלי (ישראכרט/מקס).")+'</div>'
       +'<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="secondary" id="pushOn">'+(st==="on"?"רענון הרשמה":"הפעלת התראות")+'</button>'+(st==="on"?'<button class="secondary" id="pushTest">שלח התראת ניסיון</button>':'')+'</div>'
       +'<div class="muted tiny" style="margin-top:6px">הרשאה: '+Notification.permission+' · מכשירים רשומים בשרת: '+srv+'</div>';
     g("pushOn").onclick=async()=>{ try{ await enablePush(); flash("ההתראות הופעלו"); }catch(e){ alert("ההפעלה נכשלה: "+e.message); } renderPush(); };
