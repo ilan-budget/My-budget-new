@@ -14641,7 +14641,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
 
   // ---------- planned (recurring) expenses ----------
-  function issuerName(r){ return r&&r.issuer==="max"?"מקס":"ישראכרט"; }
+  function issuerName(r){ return r&&r.issuer==="max"?"מקס":r&&r.issuer==="buytheway"?"קבלה מ-Buy the way":"ישראכרט"; }
   function planMap(){ state.settings=state.settings||{}; state.settings.cardMerchantPlan=state.settings.cardMerchantPlan||{}; return state.settings.cardMerchantPlan; }
   function expRules(){ return (state.recurring||[]).filter(r=>r&&r.id&&String(r.type).toLowerCase()==="expense"); }
   function ymShift(ym,n){ let [y,m]=ym.split("-").map(Number); m+=n; while(m>12){m-=12;y++} while(m<1){m+=12;y--} return y+"-"+String(m).padStart(2,"0"); }
