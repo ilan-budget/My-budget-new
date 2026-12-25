@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>מנהל התקציב שלי – V4.5</title>
+<title>מנהל התקציב שלי – V4.6</title>
 <script>
 /* ===== Stage 1 hardening helpers (V4.3): escaping, incoming-state validation, Supabase URL validation ===== */
 window.escH=function(v){return String(v??"").replace(/[&<>"']/g,function(ch){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})};
@@ -2054,7 +2054,7 @@ body{
 }
 
 
-/* === Deep redesign: Home / Actions / Coach / More === */
+/* === Deep redesign: Home / Actions / More === */
 #budgetPage .ux-toolbar,#budgetPage .ux-quick-row{display:none!important}
 /* hide home toolbar clutter */
 .modern-bottom-nav{
@@ -2176,7 +2176,7 @@ body{
 <style>html.qa-direct,html.qa-direct body{background:#5b4b8a!important}html.qa-direct body>*:not(.qa-keep){visibility:hidden!important}html.qa-direct #qaBack{background:#5b4b8a!important}</style>
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#5b4b8a">
-<meta name="app-version" content="V4.5">
+<meta name="app-version" content="V4.6">
 <meta name="build-stage" content="perf-boot-v1">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2605,44 +2605,7 @@ header .sub{font-size:12px;opacity:.85}
   .modern-bottom-nav button{font-size:12px}
   .modern-bottom-nav button .nav-icon{font-size:21px}
 }
-/* Coach / AI advisor page */
-#coachPage{padding-top:16px;padding-bottom:24px}
-.coach-head{padding:18px 6px 10px}
-.coach-head h2{margin:0;font-size:26px;font-weight:900;color:var(--app-text,#182033)}
-.coach-head .sub{color:#7c8598;font-size:13px;margin-top:4px;line-height:1.45}
-.coach-summary{
-  background:linear-gradient(135deg,#f1edff,#fff);
-  border:1px solid #d9cff5;border-radius:22px;padding:18px 16px;margin-bottom:14px;
-  box-shadow:0 6px 20px rgba(61,52,91,.05)
-}
-.coach-summary .label{font-size:13px;font-weight:800;color:#6b5a9d}
-.coach-summary .score{font-size:34px;font-weight:900;margin:6px 0 4px;color:#5b39a6}
-.coach-summary .hint{font-size:13px;color:#667085;line-height:1.5}
-.coach-list{display:grid;gap:10px}
-.coach-tip{
-  border:1px solid #e5e1f2;border-radius:18px;padding:14px 14px 12px;background:#fff;
-  box-shadow:0 4px 14px rgba(61,52,91,.04)
-}
-.coach-tip.sev-bad{border-color:#f0b4b4;background:#fff8f8}
-.coach-tip.sev-warn{border-color:#f0d9a8;background:#fffdf6}
-.coach-tip.sev-good{border-color:#b7e4c7;background:#f5fbf7}
-.coach-tip.sev-info{border-color:#c9d7f6;background:#f7f9ff}
-.coach-tip .tip-top{display:flex;gap:10px;align-items:flex-start}
-.coach-tip .tip-icon{font-size:22px;line-height:1;flex:0 0 auto}
-.coach-tip .tip-body{min-width:0;flex:1}
-.coach-tip .tip-body b{display:block;font-size:15px;font-weight:900;color:#24324a}
-.coach-tip .tip-body small{display:block;margin-top:4px;font-size:13px;color:#5a6478;line-height:1.45}
-.coach-tip .tip-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.coach-tip .tip-actions button{min-height:36px;padding:7px 12px;font-size:12px;border-radius:12px;font-weight:800}
-.coach-api-box{
-  margin-top:16px;padding:14px;border:1px dashed #c4b5fd;border-radius:16px;background:#faf8ff
-}
-.coach-api-box b{display:block;font-size:14px;margin-bottom:4px}
-.coach-api-box .muted{font-size:12px;line-height:1.45}
-.coach-empty{text-align:center;padding:28px 12px;color:#7c8598;font-size:15px}
 @media(max-width:430px){
-  .coach-head h2{font-size:23px}
-  .coach-summary .score{font-size:30px}
   .modern-bottom-nav button{font-size:11px}
   .modern-bottom-nav button .nav-icon{font-size:19px}
 }
@@ -3737,6 +3700,8 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
       <button type="button" onclick="cloudChangePassword()">שמור סיסמה חדשה</button>
      </div>
      <button class="danger" onclick="cloudLogout()">התנתק</button>
+     <button class="danger" onclick="cloudLogoutAndClean()">התנתק ונקה את המכשיר</button>
+     <div class="muted tiny" style="margin-top:6px">התנתקות רגילה משאירה את הנתונים במכשיר. „התנתק ונקה את המכשיר” מוחק מהמכשיר את הנתונים, הגיבויים וסודות החיבור; הנתונים בענן נשארים וייטענו בכניסה הבאה.</div>
     </div>
    </details>
   </div>
@@ -3835,6 +3800,11 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
   <button type="button" class="secondary" onclick="exportMonthlyPdf()">ייצוא PDF</button>
  </div>
  <div class="card"><b>גיבוי ושחזור</b><div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="secondary" onclick="exportBackup()">גיבוי המערכת</button><button class="secondary" onclick="exportEncryptedBackup()">🔐 גיבוי מוצפן בסיסמה</button><button class="secondary" onclick="shareBackupToDrive()">📤 שתף בדרייב</button><label class="filebtn secondary">שחזור גיבוי<input id="backupFile" type="file" accept=".json,application/json"></label></div><div class="muted tiny" style="margin-top:8px">גיבוי רגיל הוא קובץ גלוי עם כל הנתונים. גיבוי מוצפן מוגן בסיסמה — בלי הסיסמה אי אפשר לשחזר אותו. שחזור מכל סוג שומר קודם גיבוי של המצב הנוכחי.</div></div>
+ <div class="card" id="privacyCard">
+  <b>🔐 פרטיות ומחיקת נתונים</b>
+  <div class="muted tiny" style="margin:6px 0 10px">הנתונים נשמרים במכשיר ובענן. ניקוי המכשיר בלבד נעשה מ„אפשרויות נוספות” של הסנכרון למעלה („התנתק ונקה את המכשיר”). מחיקת כל הנתונים מוחקת גם מהענן ואי אפשר לבטל אותה — מומלץ קודם ליצור גיבוי מוצפן ולשמור אותו במקום בטוח.</div>
+  <button class="danger" type="button" onclick="deleteAllBudgetData()">מחיקת כל הנתונים</button>
+ </div>
  <div class="card">
   <b>יעדים חודשיים</b>
   <div class="budget-goal-row">
@@ -3853,15 +3823,7 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
 </div>
 
 
-<!-- coach page removed; hidden placeholders kept so older script hooks that still
-     reference these ids (guarded with optional-chaining / null checks) stay no-ops -->
-<div id="coachPage" class="page" hidden>
-  <div class="score" id="coachScore"></div>
-  <div class="hint" id="coachScoreHint"></div>
-  <div id="coachList"></div>
-  <div id="coachAiBox" style="display:none"><div id="coachAiAnswer"></div><small id="coachAiStatus"></small></div>
-  <button id="coachAskAiBtn" type="button" hidden></button>
-</div>
+<!-- AI coach page and script removed in V4.6 (stage 4) -->
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous" defer></script>
 <script>
@@ -3901,6 +3863,8 @@ function isFixedCategory(c){
 const SEED_STATE={"settings":{"incomeTarget":0,"savingTarget":0,"budgets":{"שכירות + ארנונה":0,"קיבוץ – הוצאות דירה":0,"קיבוץ – מחיה":0,"הוצאות חינוך":0,"קיבוץ – פנאי ותרבות":0,"מזונות":0,"מזון וטואלטיקה":0,"אוכל בחוץ":0,"דלק":0,"אחזקת רכב":0,"רישוי וביטוח רכב":0,"ביטוחים - אילן":0,"טיפול פסיכולוגי":0,"סיגריות":0,"אלכוהול":0,"בילויים":0,"חוגים":0,"ביגוד":0,"אירועים ומתנות":0,"קניות לבית":0,"תרופות ורופאים":0,"טלפון":0,"תמי 4":0,"תחבורה":0,"מדיה":0,"שונות":0}},"spendee":[],"manual":[],"lastImport":null};
 let state=JSON.parse(localStorage.getItem("budgetV36")||"null")||JSON.parse(JSON.stringify(SEED_STATE))
 try{ window.budgetMerge3.init(state); }catch(e){ console.warn("stage3 init",e); }
+/* Stage 4 (V4.6): AI coach removed — drop its saved API key/provider from this device. */
+try{ localStorage.removeItem("budgetCoachApiKey"); localStorage.removeItem("budgetCoachApiProvider"); }catch(e){}
 const $=id=>document.getElementById(id), fmt=n=>"₪"+Number(n||0).toLocaleString("he-IL",{maximumFractionDigits:2})
 
 const SUPABASE_DEFAULT_URL="https://pznpibrlcbjpcoxagxns.supabase.co";
@@ -3997,6 +3961,7 @@ function saveStateToLocalStorage(){
   }
 }
 function save(markDirty=true){
+ if(window.__budgetDeviceWiped) return; /* stage 4: device wiped / data deleted — never write back */
  try{ window.budgetMerge3.beforeSave(state); }catch(e){ console.warn("stage3 beforeSave",e); }
  if(typeof invalidateAllTxCache==="function") invalidateAllTxCache();
  saveStateToLocalStorage();
@@ -4126,9 +4091,146 @@ async function cloudChangePassword(){
 }
 window.cloudTogglePwBox=cloudTogglePwBox; window.cloudChangePassword=cloudChangePassword;
 async function cloudLogout(){
+ const dirty=hasUnsyncedLocalChanges();
+ let msg="להתנתק מהענן?\n\nהנתונים, הגיבויים ומפתחות החיבור יישארו במכשיר הזה וייראו בפתיחה הבאה. אם אתה רוצה למחוק אותם מהמכשיר, השתמש ב\"התנתק ונקה את המכשיר\".";
+ if(dirty) msg+="\n\nשים לב: יש שינויים שטרם סונכרנו לענן.";
+ if(!confirm(msg)) return;
  if(supabaseClient) await supabaseClient.auth.signOut({ scope: 'local' });
- cloudUserObj=null;cloudRowId=null;unsubscribeCloudRealtime();updateCloudUI();setCloudStatus("התנתקת מהענן.","warn");
+ cloudUserObj=null;cloudRowId=null;unsubscribeCloudRealtime();updateCloudUI();setCloudStatus("התנתקת מהענן. הנתונים נשארו במכשיר.","warn");
 }
+/* ===== Stage 4 (V4.6): privacy — logout options, device wipe, delete all data ===== */
+/* stage4-keys:start */
+/* Every localStorage key this app owns. Logout-and-clean and delete-all remove
+   exactly these (plus the per-user variants and the Supabase auth session),
+   never a blanket localStorage.clear() — other apps share this origin. */
+const BUDGET_DEVICE_KEYS=[
+  "budgetV36","budgetV36_autoBackups","budgetV36_recVault","budgetV36_lastDailyBackup",
+  "budgetLocalChangedAt","budgetCloudLastSync","budgetCloudReady",
+  "budgetHistLast","budgetHistPruned","budgetLastExport","budgetBackupNagDay",
+  "budgetRecRecoverSeen","budgetKupaLink","kupaMonthsCache","hetziBudgetLink",
+  "budgetLockV1","budgetCoachApiKey","budgetCoachApiProvider",
+  "budgetSupabaseUrl","budgetSupabaseKey"
+];
+function budgetDeviceKeysToClear(allKeys){
+  return (allKeys||[]).filter(function(k){
+    return BUDGET_DEVICE_KEYS.indexOf(k)>=0
+      || k.indexOf("budgetCloudReady:")===0
+      || k.indexOf("hetziRecMirror:")===0
+      || /^sb-.*-auth-token/.test(k);
+  });
+}
+/* stage4-keys:end */
+function clearBudgetDeviceStorage(){
+  const all=[];
+  try{ for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k) all.push(k); } }catch(e){}
+  const removed=budgetDeviceKeysToClear(all);
+  removed.forEach(function(k){ try{ localStorage.removeItem(k); }catch(e){} });
+  return removed;
+}
+async function budgetPushUnsubscribe(deleteServerRow){
+  try{
+    if(!("serviceWorker" in navigator)||!("PushManager" in window)) return;
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(!sub) return;
+    if(deleteServerRow&&supabaseClient&&cloudUserObj){
+      try{ await supabaseClient.from("budget_push_subs").delete().eq("endpoint",sub.endpoint); }catch(e){}
+    }
+    try{ await sub.unsubscribe(); }catch(e){}
+  }catch(e){}
+}
+async function wipeDeviceAndSignOut(){
+  /* Block any late save()/sync from resurrecting local data after the wipe. */
+  window.__budgetDeviceWiped=true;
+  try{ clearTimeout(cloudSaveTimer); }catch(e){}
+  cloudPendingAfterSync=false;
+  try{ unsubscribeCloudRealtime(); }catch(e){}
+  await budgetPushUnsubscribe(true);
+  try{ if(supabaseClient) await supabaseClient.auth.signOut({scope:"local"}); }catch(e){}
+  clearBudgetDeviceStorage();
+  location.reload();
+}
+async function cloudLogoutAndClean(){
+  const dirty=hasUnsyncedLocalChanges();
+  let msg="להתנתק ולנקות את המכשיר?\n\n"
+    +"יימחקו מהמכשיר הזה בלבד:\n"
+    +"• כל הנתונים המקומיים והגיבויים האוטומטיים\n"
+    +"• סוד החיבור לקופה ומפתח הקישור לחצי־חצי (יידרש חיבור מחדש)\n"
+    +"• נעילת המסך והגדרותיה\n"
+    +"• מנוי ההתראות במכשיר הזה\n"
+    +"• פרטי ההתחברות לענן\n\n"
+    +"הנתונים בענן לא יימחקו. בכניסה הבאה הם ייטענו מהענן, אבל את הקופה צריך יהיה לחבר מחדש.";
+  if(dirty) msg+="\n\n⚠️ יש שינויים שטרם סונכרנו לענן — הם יאבדו בניקוי. מומלץ לבטל, לסנכרן קודם, ורק אז לנקות.";
+  if(!confirm(msg)) return;
+  await wipeDeviceAndSignOut();
+}
+async function deleteAllBudgetData(){
+  if(!supabaseClient||!cloudUserObj){
+    alert("כדי למחוק גם את נתוני הענן צריך להיות מחובר לענן. התחבר ונסה שוב.\n\nשום דבר לא נמחק.");
+    return;
+  }
+  const dirty=hasUnsyncedLocalChanges();
+  let msg="מחיקת כל הנתונים — פעולה שאי אפשר לבטל.\n\n"
+    +"יימחקו:\n"
+    +"• נתוני התקציב בענן (budget_data) והיסטוריית הגרסאות (budget_history)\n"
+    +"• מנויי ההתראות בענן (budget_push_subs)\n"
+    +"• כל הנתונים, הגיבויים וסודות החיבור במכשיר הזה, ופרטי ההתחברות\n\n"
+    +"לא יימחקו:\n"
+    +"• חשבון ההתחברות עצמו (אימייל/סיסמה) — מחיקתו נעשית ידנית ב־Supabase\n"
+    +"• חיבורי חצי־חצי, כרטיס וקופה והודעות ממתינות בהם — ניתוק שלהם נעשה מתוך כל חיבור בנפרד\n"
+    +"• ייתכן שהיסטוריית גרסאות מה־45 יום האחרונים לא תימחק מהאפליקציה (מדיניות שרת) ותדרוש מחיקה ידנית ב־Supabase\n\n"
+    +"מומלץ ליצור קודם גיבוי מוצפן ולשמור אותו במקום בטוח.";
+  if(dirty) msg+="\n\n⚠️ יש גם שינויים שטרם סונכרנו — גם הם יימחקו.";
+  if(!confirm(msg)) return;
+  const typed=prompt("אישור אחרון: הקלד מחק כדי למחוק הכול.\nכל דבר אחר מבטל את המחיקה.");
+  if(typed==null||typed.trim()!=="מחק"){
+    alert("המחיקה בוטלה. שום דבר לא נמחק.");
+    return;
+  }
+  /* Stop sync/realtime first so nothing re-uploads or re-downloads mid-delete. */
+  window.__budgetDeviceWiped=true;
+  try{ clearTimeout(cloudSaveTimer); }catch(e){}
+  cloudPendingAfterSync=false;
+  try{ unsubscribeCloudRealtime(); }catch(e){}
+  const uid=cloudUserObj.id;
+  const errors=[];
+  async function del(table){
+    const r=await supabaseClient.from(table).delete().eq("user_id",uid);
+    if(r.error) errors.push(table+": "+r.error.message);
+    return !r.error;
+  }
+  await del("budget_push_subs");
+  await del("budget_history");
+  const dataOk=await del("budget_data");
+  /* Verify the main data row is really gone before wiping the device copy. */
+  let dataRemains=false, historyRemains=null;
+  try{
+    const chk=await supabaseClient.from("budget_data").select("id").eq("user_id",uid).limit(1);
+    dataRemains=!!(chk.data&&chk.data.length);
+  }catch(e){}
+  try{
+    const h=await supabaseClient.from("budget_history").select("id",{count:"exact",head:true}).eq("user_id",uid);
+    if(!h.error) historyRemains=h.count;
+  }catch(e){}
+  if(!dataOk||dataRemains){
+    alert("המחיקה מהענן לא הושלמה"+(errors.length?" ("+errors.join("; ")+")":"")
+      +".\n\nהנתונים במכשיר לא נמחקו. האפליקציה תיטען מחדש — בדוק חיבור ונסה שוב, או מחק ידנית ב־Supabase.");
+    location.reload();
+    return;
+  }
+  await budgetPushUnsubscribe(false);
+  try{ await supabaseClient.auth.signOut({scope:"local"}); }catch(e){}
+  clearBudgetDeviceStorage();
+  let done="הנתונים נמחקו מהענן ומהמכשיר הזה.";
+  if(historyRemains) done+="\n\nשים לב: נשארו "+historyRemains+" רשומות היסטוריית גרסאות בענן. מדיניות השרת לא מאפשרת למחוק מהאפליקציה היסטוריה מה־45 יום האחרונים — למחיקה מלאה שלהן צריך למחוק ידנית ב־Supabase (טבלת budget_history).";
+  if(errors.length) done+="\n\nשגיאות חלקיות: "+errors.join("; ");
+  done+="\n\nחשבון ההתחברות עצמו וחיבורי חצי־חצי/כרטיס/קופה לא נמחקו.";
+  alert(done);
+  location.reload();
+}
+window.cloudLogoutAndClean=cloudLogoutAndClean;
+window.deleteAllBudgetData=deleteAllBudgetData;
+
 async function onCloudSignedIn(user){
  cloudUserObj=user; updateCloudUI();
  const row=await getCloudRow();
@@ -5132,7 +5234,7 @@ function fundCardHTML(f,inGroup){
     </details>`;
 }
 
-// ---- Fund document import (PDF / Excel / CSV / photo) via the configured AI coach provider ----
+// ---- Fund document import (CSV / Excel, parsed locally — no external service) ----
 function triggerFundDocUpload(){
   $("fundDocInput")?.click();
 }
@@ -5142,29 +5244,9 @@ function fundImportSetStatus(msg,isErr){
   el.textContent=msg||"";
   el.style.color=isErr?"var(--bad)":"var(--muted)";
 }
-function fundFileToBase64(file){
-  return new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onload=()=>{
-      const result=String(reader.result||"");
-      const comma=result.indexOf(",");
-      resolve(comma>=0?result.slice(comma+1):result);
-    };
-    reader.onerror=()=>reject(new Error("קריאת הקובץ נכשלה"));
-    reader.readAsDataURL(file);
-  });
-}
 async function fundDocToParts(file){
   const name=(file.name||"").toLowerCase();
   const type=(file.type||"").toLowerCase();
-  if(type.startsWith("image/")){
-    const data=await fundFileToBase64(file);
-    return {kind:"image",mimeType:type||"image/jpeg",data};
-  }
-  if(type==="application/pdf"||name.endsWith(".pdf")){
-    const data=await fundFileToBase64(file);
-    return {kind:"pdf",mimeType:"application/pdf",data};
-  }
   if(name.endsWith(".csv")||type==="text/csv"){
     const text=await file.text();
     return {kind:"text",text:"תוכן קובץ ה-CSV:\n"+text.slice(0,20000)};
@@ -5177,16 +5259,11 @@ async function fundDocToParts(file){
     const sheetsText=wb.SheetNames.map(sn=>`גיליון: ${sn}\n`+XLSXLib.utils.sheet_to_csv(wb.Sheets[sn])).join("\n\n");
     return {kind:"text",text:"תוכן קובץ האקסל:\n"+sheetsText.slice(0,20000)};
   }
-  throw new Error("סוג קובץ לא נתמך. אפשר PDF, Excel, CSV או תמונה.");
+  throw new Error("סוג קובץ לא נתמך. אפשר Excel או CSV עם עמודת יתרה.");
 }
-// Providers that can read images/PDFs directly (vision + document support).
-// Text-only providers (Groq's default free model, etc.) can still handle CSV/Excel,
-// just not photos or PDFs of a document.
-const FUND_DOC_VISION_PROVIDERS=new Set(["gemini","claude"]);
-// Local, API-free CSV/Excel parser: handles the common case of a spreadsheet with a
-// recognizable balance column, with no AI call and no API key required. Falls back to
-// the AI pipeline only when this can't confidently identify a balance per row (e.g. a
-// PDF/image, or a CSV that lists deposits/transactions rather than a balance).
+// Local CSV/Excel parser: handles a spreadsheet with a recognizable balance
+// column, entirely on this device. Files it can't read are rejected with a
+// message; nothing is sent to any external service.
 function parseCSVLine(line){
   const out=[]; let cur=""; let inQ=false;
   for(let i=0;i<line.length;i++){
@@ -5222,7 +5299,7 @@ function parseFundsCSVLocally(csvText){
     return needles.some(n=>hl.includes(n.toLowerCase()));
   });
   const balanceIdx=findCol("יתרה","שווי כספי","שווי","balance","value");
-  if(balanceIdx<0) return null; // no recognizable balance column — needs AI (or isn't a balance doc)
+  if(balanceIdx<0) return null; // no recognizable balance column (or not a balance doc)
   const typeIdx=findCol("סוג","type");
   const providerIdx=findCol("חברה מנהלת","שם קופה","שם קרן","חברה","קופה","קרן","provider","fund name");
   const trackIdx=findCol("מסלול","track");
@@ -5269,105 +5346,6 @@ function parseFundsCSVLocally(csvText){
   }
   return items;
 }
-function parseFundsJsonArray(textOut){
-  textOut=String(textOut||"").replace(/^```json/i,"").replace(/^```/,"").replace(/```$/,"").trim();
-  let parsed;
-  try{ parsed=JSON.parse(textOut); }
-  catch(e){
-    const m=textOut.match(/\[[\s\S]*\]/);
-    if(m) parsed=JSON.parse(m[0]); else throw new Error("לא הצלחתי לפענח את תשובת המודל.");
-  }
-  if(!Array.isArray(parsed)) throw new Error("תשובת המודל לא הייתה במבנה הצפוי.");
-  return parsed.filter(x=>x&&typeof x==="object").map(x=>{
-    const hasRealDate=/^\d{4}-\d{2}-\d{2}$/.test(x.date||"");
-    return {
-      type:Object.keys(FUND_TYPES).includes(x.type)?x.type:"other",
-      provider:String(x.provider||"").trim(),
-      trackName:String(x.trackName||"").trim(),
-      fundNumber:String(x.fundNumber||"").trim(),
-      accountNumber:String(x.accountNumber||"").trim(),
-      balance:Number(x.balance)||0,
-      date:hasRealDate?x.date:localDateKey(),
-      dateGuessed:!hasRealDate
-    };
-  });
-}
-async function extractFundsFromParts(cfg,fileRepr){
-  const instruction=`אתה עוזר שמחלץ מידע על קרנות פנסיה, קרנות השתלמות וקופות גמל מתוך מסמכים פיננסיים ישראליים (דוחות שנתיים, ריכוזי מסלקה פנסיונית, צילומי מסך של אפליקציות, טבלאות אקסל/CSV).
-קרא את המסמך המצורף בעיון, כולל שמות העמודות המדויקים שלו. שים לב: מסמכי מסלקה פנסיונית מכילים לרוב עמודות בשם "מס' מ"ה" או "מספר קופה" (מספר מזהה של הקרן/החברה) ו"מספר חשבון" (מספר החשבון הספציפי של העמית) — אלה שני מספרים שונים ושניהם חשובים.
-אם אותה קרן (אותו שם + אותו מס' מ"ה) מופיעה עם כמה "מספרי חשבון" שונים בשורות נפרדות, התייחס לכל שורה כאל קרן/חשבון נפרד בפני עצמו — אל תמזג אותם לרשומה אחת ואל תסכם את הסכומים.
-עבור כל קרן/חשבון החזר אובייקט עם השדות הבאים בדיוק:
-- "type": אחד מהערכים pension / hishtalmut / gemel / severance / other (פנסיה=pension, השתלמות=hishtalmut, גמל=gemel, פיצויים=severance, אחר=other)
-- "provider": שם הקופה/הקרן או החברה המנהלת (מחרוזת, או "" אם לא ידוע)
-- "trackName": שם מסלול ההשקעה אם מצוין, אחרת ""
-- "fundNumber": מספר הקופה/הקרן כפי שמופיע במסמך (למשל עמודה "מס' מ\"ה" או "מספר קופה") — מחרוזת, או "" אם אין כזה שדה במסמך
-- "accountNumber": מספר החשבון הספציפי (עמודה "מספר חשבון" או דומה) — מחרוזת, או "" אם אין כזה שדה במסמך
-- "balance": יתרה כספית כמספר בלבד, ללא סימני מטבע, פסיקים או טקסט
-- "date": תאריך היתרה בפורמט YYYY-MM-DD, רק אם תאריך כזה מופיע בפועל במסמך (למשל "נכון ליום..."). אם מופיע רק חודש ושנה, השתמש ב-01 כיום בחודש. אם אין שום תאריך במסמך — אל תמציא אחד, החזר מחרוזת ריקה "".
-
-חשוב: אל תשאיר שדה ריק רק כי לא חיפשת מספיק טוב — בדוק את כל העמודות במסמך לפני שאתה מחליט ששדה לא קיים. החזר אך ורק מערך JSON תקין (JSON array), ללא הסברים, ללא markdown fences, ללא טקסט נוסף לפני או אחרי. אם לא זיהית אף קרן, החזר [].`;
-
-  if(cfg.provider==="claude"){
-    const contentBlocks=[{type:"text",text:instruction}];
-    if(fileRepr.kind==="image") contentBlocks.push({type:"image",source:{type:"base64",media_type:fileRepr.mimeType,data:fileRepr.data}});
-    else if(fileRepr.kind==="pdf") contentBlocks.push({type:"document",source:{type:"base64",media_type:"application/pdf",data:fileRepr.data}});
-    else contentBlocks.push({type:"text",text:fileRepr.text});
-    const body={model:cfg.model,max_tokens:2000,temperature:0.1,messages:[{role:"user",content:contentBlocks}]};
-    const res=await window.fetchWithTimeout(cfg.url,{
-      method:"POST",
-      headers:{"Content-Type":"application/json","x-api-key":cfg.key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
-      body:JSON.stringify(body)
-    },30000);
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok){
-      const msg=data?.error?.message||res.statusText||("שגיאה "+res.status);
-      if(/credit balance is too low/i.test(msg)) throw new Error("אין יתרת קרדיט ב-API של Claude (זה נפרד ממנוי claude.ai). "+msg);
-      if(/invalid x-api-key|authentication_error/i.test(msg)) throw new Error("מפתח Claude לא תקין.");
-      throw new Error(msg);
-    }
-    const textOut=(data?.content||[]).filter(b=>b&&b.type==="text").map(b=>b.text).join("\n");
-    return parseFundsJsonArray(textOut);
-  }
-
-  if(fileRepr.kind!=="text" && !FUND_DOC_VISION_PROVIDERS.has(cfg.provider)){
-    throw new Error(`${cfg.name} לא תומך בקריאת תמונות/PDF במאמן הזה. אפשר להשתמש ב-Gemini או Claude לסוג קובץ הזה, או להעלות קובץ CSV/Excel.`);
-  }
-  if(cfg.provider!=="gemini"){
-    // Text-only fallback for OpenAI-compatible providers (Groq/OpenAI/xAI): CSV/Excel only.
-    const body={
-      model:cfg.model,temperature:0.1,max_tokens:2000,
-      messages:[{role:"system",content:instruction},{role:"user",content:fileRepr.text}]
-    };
-    const res=await window.fetchWithTimeout(cfg.url,{
-      method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+cfg.key},body:JSON.stringify(body)
-    },30000);
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok) throw new Error(data?.error?.message||res.statusText||("שגיאה "+res.status));
-    const textOut=(data?.choices?.[0]?.message?.content||"").trim();
-    return parseFundsJsonArray(textOut);
-  }
-
-  const fileParts=fileRepr.kind==="text"
-    ? [{text:fileRepr.text}]
-    : [{inlineData:{mimeType:fileRepr.mimeType,data:fileRepr.data}}];
-  const body={
-    contents:[{role:"user",parts:[{text:instruction},...fileParts]}],
-    generationConfig:{temperature:0.1,maxOutputTokens:2000}
-  };
-  const res=await window.fetchWithTimeout(cfg.url,{
-    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
-  },30000);
-  const data=await res.json().catch(()=>({}));
-  if(!res.ok){
-    const msg=data?.error?.message||res.statusText||("שגיאה "+res.status);
-    if(/API key not valid|API_KEY_INVALID/i.test(msg)) throw new Error("מפתח Gemini לא תקין. עדכן אותו בהגדרות.");
-    if(/quota|rate limit|RESOURCE_EXHAUSTED/i.test(msg)) throw new Error("חרגת ממכסת Gemini החינמית. נסה שוב מאוחר יותר.");
-    throw new Error(msg);
-  }
-  const parts=data?.candidates?.[0]?.content?.parts||[];
-  const textOut=parts.map(p=>p&&p.text?p.text:"").join("\n");
-  return parseFundsJsonArray(textOut);
-}
 async function onFundDocSelected(event){
   const file=event.target.files&&event.target.files[0];
   event.target.value="";
@@ -5381,7 +5359,7 @@ async function onFundDocSelected(event){
   try{
     const fileParts=await fundDocToParts(file);
 
-    // CSV/Excel with a recognizable balance column: parse locally — no API, no AI, no key.
+    // CSV/Excel with a recognizable balance column: parse locally on this device.
     if(fileParts.kind==="text"){
       const csvBody=fileParts.text.replace(/^תוכן קובץ ה-CSV:\n|^תוכן קובץ האקסל:\n/,"");
       // an Excel file arrives as "גיליון: <name>" sections — parse each sheet on its own
@@ -5398,8 +5376,8 @@ async function onFundDocSelected(event){
       return;
     }
 
-    // PDF/image: this app doesn't call any external AI service, so these can't be
-    // auto-read. Enter the fund manually with "+ הוסף קרן" instead.
+    // Anything else (PDF/image) can't be auto-read locally.
+    // Enter the fund manually with "+ הוסף קרן" instead.
     fundImportSetStatus('קובצי PDF/תמונה לא נקראים אוטומטית. אפשר לייצא/להעתיק את הנתונים לקובץ CSV עם עמודת "יתרה", או להוסיף את הקרן ידנית למטה.',true);
   }catch(e){
     console.error(e);
@@ -5593,7 +5571,6 @@ function showPage(name){
  $("settingsTab")?.classList.toggle("active",name==="settings");
 
  $("modernBudgetTab")?.classList.toggle("active",name==="budget");
- $("modernCoachTab")?.classList.toggle("active",name==="coach");
  $("modernMoreTab")?.classList.toggle("active",name==="settings");
  // keep legacy tab highlights for nested pages
  $("modernForecastTab")?.classList.toggle("active",name==="forecast");
@@ -6132,8 +6109,8 @@ function ensureV4State(){
  if(!Array.isArray(state.settings.incomeExcludedMonths)) state.settings.incomeExcludedMonths=[];
  if(typeof state.settings.autoExcludeIncompleteLag !== "boolean") state.settings.autoExcludeIncompleteLag = true;
  if(!Array.isArray(state.settings.incomeExampleMonths)) state.settings.incomeExampleMonths=[];
- // Privacy: the AI-coach API key must never live in synced state (it would upload to the cloud in plaintext).
- // It's kept only in localStorage (budgetCoachApiKey/budgetCoachApiProvider). Scrub it if an older version wrote it here.
+ // Privacy: the removed AI coach's API key must never live in synced state
+ // (it would upload to the cloud in plaintext). Scrub it if an older version wrote it here.
  if("coachApiKey" in state.settings) delete state.settings.coachApiKey;
  if("coachApiProvider" in state.settings) delete state.settings.coachApiProvider;
  if(!Array.isArray(state.changeLog)) state.changeLog=[];
@@ -13028,986 +13005,6 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
 })();
 </script>
 
-<script id="coach-ai-advisor-js">
-(function(){
-  function $(id){ return document.getElementById(id); }
-  function fmtN(n){
-    return new Intl.NumberFormat("he-IL",{style:"currency",currency:"ILS",maximumFractionDigits:0}).format(Number(n||0));
-  }
-  function monthKey(){
-    return ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : localMonthKey());
-  }
-  function escapeHtml(v){
-    return String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
-  }
-
-  window.saveCoachApiSettings = function(){
-    try{
-      const keyEl = document.getElementById("coachApiKey");
-      const provEl = document.getElementById("coachApiProvider");
-      const st = document.getElementById("coachApiStatus");
-      const key = (keyEl && keyEl.value ? keyEl.value : "").trim();
-      const provider = (provEl && provEl.value) ? provEl.value : "gemini";
-
-      // 1) Dedicated localStorage (always works, even if state/save broken)
-      try{
-        localStorage.setItem("budgetCoachApiKey", key);
-        localStorage.setItem("budgetCoachApiProvider", provider);
-      }catch(lsErr){
-        console.error(lsErr);
-      }
-
-      // Note: the API key is intentionally kept ONLY in localStorage (above), never in app state.
-      // state gets synced to the cloud (Supabase) in plaintext, and this key must never travel there.
-      try{
-        if(typeof ensureV4State==="function") ensureV4State();
-        if(state && state.settings && "coachApiKey" in state.settings) delete state.settings.coachApiKey;
-        if(state && state.settings && "coachApiProvider" in state.settings) delete state.settings.coachApiProvider;
-      }catch(stateErr){
-        console.error("state cleanup", stateErr);
-      }
-
-      if(st){
-        st.style.color = key ? "#0d7a4f" : "#666";
-        st.style.fontWeight = "700";
-        st.textContent = key ? ("✓ המפתח נשמר (" + provider + ")") : "המפתח נמחק";
-      }
-      try{ if(typeof pushChangeLog==="function") pushChangeLog(key ? "נשמר מפתח API למאמן" : "נמחק מפתח API של המאמן"); }catch(e){}
-      alert(key ? "המפתח נשמר בהצלחה" : "המפתח נמחק");
-    }catch(e){
-      console.error(e);
-      alert("שמירה נכשלה: " + (e.message||e));
-    }
-  };
-  window.loadCoachApiSettings = function(){
-    try{
-      let key = "";
-      let provider = "gemini";
-      // The key lives only in localStorage — never read it from state (which syncs to the cloud).
-      try{
-        key = localStorage.getItem("budgetCoachApiKey") || "";
-        provider = localStorage.getItem("budgetCoachApiProvider") || "gemini";
-      }catch(e){}
-      try{
-        if(typeof ensureV4State==="function") ensureV4State();
-      }catch(e){}
-      const keyEl = document.getElementById("coachApiKey");
-      const provEl = document.getElementById("coachApiProvider");
-      const st = document.getElementById("coachApiStatus");
-      if(keyEl) keyEl.value = key;
-      if(provEl) provEl.value = provider;
-      if(st){
-        st.style.color = key ? "#0d7a4f" : "#666";
-        st.textContent = key ? ("מפתח שמור · " + provider + " · מוכן לשימוש") : "לא הוגדר מפתח";
-      }
-    }catch(e){ console.error(e); }
-  };
-
-  function buildFinancialContext(mk){
-    const txAll = typeof allTx==="function" ? allTx() : [];
-    const bm = (x)=> (typeof budgetMonth==="function" ? budgetMonth(x) : String(x.date||"").slice(0,7));
-    const budgets = (state.settings && state.settings.budgets) || {};
-
-    function monthStats(monthKey){
-      const tx = txAll.filter(x => bm(x) === monthKey);
-      const spent = {};
-      let income=0, expense=0, saving=0;
-      tx.forEach(x=>{
-        const t=(x.type||"").toLowerCase();
-        if(t==="income"){
-          income += (typeof incomeAmount==="function"?incomeAmount(x):Math.abs(Number(x.amount||0)));
-        } else if(t==="expense"){
-          const amt = typeof expenseAmount==="function"?expenseAmount(x):Math.abs(Number(x.amount||0));
-          const c = typeof mapCat==="function" ? mapCat(x.category) : (x.category||"שונות");
-          if(c==="תכנית חיסכון" || c==="חיסכון"){ saving += amt; return; }
-          expense += amt;
-          spent[c] = (spent[c]||0) + amt;
-        }
-      });
-      return { income, expense, saving, net: income-expense, spent };
-    }
-
-    function shiftMonth(key, delta){
-      if(typeof monthKeyShiftKey==="function") return monthKeyShiftKey(key, delta);
-      const [y,m] = key.split("-").map(Number);
-      const d = new Date(y, m-1+delta, 1);
-      return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0");
-    }
-
-    const cur = monthStats(mk);
-    let projected=null;
-    try{
-      if(typeof rc41ForecastForMonth==="function"){
-        const f=rc41ForecastForMonth(mk);
-        if(f && Number.isFinite(Number(f.projectedBalance))) projected=Number(f.projectedBalance);
-      }
-    }catch(e){}
-
-    const openExp=(state.expectedExpenses||[]).filter(e=>e.month===mk && !e.paid);
-    const openExpSum=openExp.reduce((a,e)=>a+(Number(e.amount)||0),0);
-    const topCats=Object.entries(cur.spent).sort((a,b)=>b[1]-a[1]).slice(0,8)
-      .map(([c,v])=>{
-        const b=Number(budgets[c]||0);
-        return c + ": " + Math.round(v) + " שח" + (b ? " (תקציב " + Math.round(b) + ")" : "");
-      }).join("\n");
-    const overrun=Object.entries(budgets).filter(([c,b])=>{
-      const s=cur.spent[c]||0; return Number(b)>0 && s>Number(b);
-    }).map(([c,b])=> c + ": " + Math.round(cur.spent[c]) + " מתוך " + Math.round(b));
-
-    // Multi-month averages (last 3 and last 6 months including current if it has data)
-    function avgWindow(n){
-      let inc=0, exp=0, sav=0, count=0;
-      const lines=[];
-      for(let i=0;i<n;i++){
-        const k = shiftMonth(mk, -i);
-        const s = monthStats(k);
-        // count month if it has any activity
-        if(s.income>0 || s.expense>0){
-          inc += s.income; exp += s.expense; sav += s.saving; count++;
-          lines.push(k + ": הכנסות " + Math.round(s.income) + " | הוצאות " + Math.round(s.expense) + " | נטו " + Math.round(s.net));
-        }
-      }
-      if(!count) return { months:0, avgIncome:0, avgExpense:0, avgSaving:0, avgNet:0, detail:"אין נתונים" };
-      return {
-        months: count,
-        avgIncome: Math.round(inc/count),
-        avgExpense: Math.round(exp/count),
-        avgSaving: Math.round(sav/count),
-        avgNet: Math.round((inc-exp)/count),
-        detail: lines.join("\n")
-      };
-    }
-    const w3 = avgWindow(3);
-    const w6 = avgWindow(6);
-
-    return {
-      month: mk,
-      income: Math.round(cur.income),
-      expense: Math.round(cur.expense),
-      net: Math.round(cur.net),
-      saving: Math.round(cur.saving),
-      projected: projected===null?null:Math.round(projected),
-      openExpectedCount: openExp.length,
-      openExpectedSum: Math.round(openExpSum),
-      topCategories: topCats,
-      overruns: overrun,
-      safetyBuffer: Number(state.settings?.safetyBuffer||0),
-      savingTarget: Number(state.settings?.savingTarget||0),
-      avg3: w3,
-      avg6: w6
-    };
-  }
-
-  function buildPrompt(ctx){
-    const proj = (ctx.projected===null || ctx.projected===undefined) ? "לא זמינה" : (String(ctx.projected) + " שח");
-    const over = (ctx.overruns && ctx.overruns.length) ? ctx.overruns.join("\n") : "אין חריגות";
-    const tops = ctx.topCategories || "אין";
-    const a3 = ctx.avg3 || {};
-    const a6 = ctx.avg6 || {};
-    return [
-      "החזר רק תשובה סופית בעברית. בלי Draft, בלי אנגלית, בלי מחשבות פנימיות.",
-      "אתה מאמן פיננסי אישי ישיר.",
-      "כתוב בשני בלוקים ברורים בלבד:",
-      "",
-      "עשה:",
-      "- 3 עד 5 פעולות קונקרטיות לעשות השבוע (כל שורה מתחילה ב-✓ או במספר)",
-      "",
-      "אל תעשה:",
-      "- 3 עד 5 דברים להימנע מהם השבוע (כל שורה מתחילה ב-✗ או במספר)",
-      "",
-      "בסוף הוסף שורת סיכום אחת: מצב החודש במשפט קצר.",
-      "השתמש רק במספרים מהנתונים. אל תמציא.",
-      "התחשב גם בממוצעים של 3 ו-6 חודשים — לא רק בחודש הנוכחי.",
-      "",
-      "=== נתוני החודש הנוכחי (" + ctx.month + ") ===",
-      "הכנסות: " + ctx.income + " שח",
-      "הוצאות: " + ctx.expense + " שח",
-      "נטו: " + ctx.net + " שח",
-      "חיסכון שבוצע: " + (ctx.saving||0) + " שח",
-      "תחזית סוף חודש: " + proj,
-      "הוצאות צפויות פתוחות: " + ctx.openExpectedCount + " בסך " + ctx.openExpectedSum + " שח",
-      "יעד חיסכון חודשי: " + ctx.savingTarget + " שח",
-      "",
-      "קטגוריות מובילות החודש:",
-      tops,
-      "",
-      "חריגות מתקציב החודש:",
-      over,
-      "",
-      "=== ממוצע " + (a3.months||0) + " חודשים אחרונים ===",
-      "ממוצע הכנסות: " + (a3.avgIncome||0) + " שח",
-      "ממוצע הוצאות: " + (a3.avgExpense||0) + " שח",
-      "ממוצע נטו: " + (a3.avgNet||0) + " שח",
-      "ממוצע חיסכון: " + (a3.avgSaving||0) + " שח",
-      (a3.detail || ""),
-      "",
-      "=== ממוצע " + (a6.months||0) + " חודשים אחרונים ===",
-      "ממוצע הכנסות: " + (a6.avgIncome||0) + " שח",
-      "ממוצע הוצאות: " + (a6.avgExpense||0) + " שח",
-      "ממוצע נטו: " + (a6.avgNet||0) + " שח",
-      "ממוצע חיסכון: " + (a6.avgSaving||0) + " שח",
-      (a6.detail || "")
-    ].join("\n");
-  }
-
-  function buildCoachTips(mk){
-    const tips = [];
-    const rank = {bad:0, warn:1, info:2, good:3};
-    const push = (t)=>{ if(t && t.title) tips.push(t); };
-    try{
-      const txAll = typeof allTx==="function" ? allTx() : [];
-      const bm = (x)=> (typeof budgetMonth==="function" ? budgetMonth(x) : String(x.date||"").slice(0,7));
-      const tx = txAll.filter(x => bm(x) === mk);
-      const budgets = (state.settings && state.settings.budgets) || {};
-      const spent = {};
-      let incomeTotal=0, expenseTotal=0, savingOut=0;
-      const byDay = {}; // day -> expense sum
-      tx.forEach(x=>{
-        const t=(x.type||"").toLowerCase();
-        const amtExp = typeof expenseAmount==="function" ? expenseAmount(x) : Math.abs(Number(x.amount||0));
-        const amtInc = typeof incomeAmount==="function" ? incomeAmount(x) : Math.abs(Number(x.amount||0));
-        if(t==="income"){ incomeTotal += amtInc; return; }
-        if(t!=="expense") return;
-        const c = typeof mapCat==="function" ? mapCat(x.category) : (x.category||"שונות");
-        if(c==="תכנית חיסכון" || c==="חיסכון"){ savingOut += amtExp; return; }
-        expenseTotal += amtExp;
-        spent[c] = (spent[c]||0) + amtExp;
-        const d = String(x.date||"").slice(0,10);
-        if(d) byDay[d] = (byDay[d]||0) + amtExp;
-      });
-
-      const [yy,mm] = mk.split("-").map(Number);
-      const daysInMonth = new Date(yy, mm, 0).getDate();
-      const now = new Date();
-      const isCur = now.getFullYear()===yy && (now.getMonth()+1)===mm;
-      const dayNum = isCur ? now.getDate() : daysInMonth;
-      const monthProgress = Math.max(0.05, dayNum / daysInMonth);
-      const daysLeft = Math.max(1, daysInMonth - dayNum + (isCur?1:0));
-
-      let projected=null;
-      try{
-        if(typeof rc41ForecastForMonth==="function"){
-          const f=rc41ForecastForMonth(mk);
-          if(f && Number.isFinite(Number(f.projectedBalance))) projected=Number(f.projectedBalance);
-        }
-      }catch(e){}
-
-      // Helper: is fixed-ish category
-      const isRigid = (c)=>{
-        const nc = typeof norm==="function" ? norm(c) : String(c||"");
-        if(typeof isFixedCategory==="function" && isFixedCategory(c)) return true;
-        return /קיבוץ|ביטוח|קופת חולים|שכירות|מזונות|מסגרות חינוך|הוצאות חינוך|תמי 4|דמי כיס|סיגריות|טיפול פסיכולוגי|טלפון|ארנונה|רישוי/.test(nc);
-      };
-
-      // Variable budgets pool
-      let varBudget=0, varSpent=0;
-      Object.entries(budgets).forEach(([c,b])=>{
-        if(isRigid(c)) return;
-        const B=Number(b)||0;
-        if(B<=0) return;
-        varBudget += B;
-        varSpent += spent[c]||0;
-      });
-
-      // ===== CRITICAL: overruns =====
-      Object.entries(budgets).forEach(([c,b])=>{
-        if(isRigid(c)) return;
-        const nc = typeof norm==="function" ? norm(c) : String(c||"");
-        if(nc==="תכנית חיסכון"||nc==="חיסכון") return;
-        const s=spent[c]||0, B=Number(b)||0;
-        if(B<=0) return;
-        if(s > B){
-          const over = s-B;
-          const pct = Math.round((s/B)*100);
-          push({
-            sev:"bad",
-            title:`חריגה ב«${c}» (${pct}%)`,
-            body:`${fmtN(s)} מתוך ${fmtN(B)} · חריגה ${fmtN(over)}. עצור רכישות בקטגוריה הזו עד סוף החודש. אם זו הוצאה חד־פעמית — עדכן את המסגרת בהגדרות.`,
-            actionLabel:"פתח הוצאות",
-            action:()=>{ if(typeof openFinanceBreakdown==="function") openFinanceBreakdown("expenses"); }
-          });
-        } else if(s >= B*0.92 && (B-s) <= 120){
-          push({
-            sev:"warn",
-            title:`נותרו ${fmtN(B-s)} ב«${c}»`,
-            body:`${fmtN(s)} / ${fmtN(B)}. כמעט מלא — רק הכרחי עד סוף החודש.`,
-            actionLabel:"פתח הוצאות",
-            action:()=>{ if(typeof openFinanceBreakdown==="function") openFinanceBreakdown("expenses"); }
-          });
-        }
-      });
-
-      // ===== PACE =====
-      if(isCur && varBudget>0 && monthProgress>=0.12){
-        const fair = varBudget * monthProgress;
-        const gap = varSpent - fair;
-        if(varSpent > fair*1.18 && gap>180){
-          const dailyCut = Math.ceil(gap / daysLeft);
-          push({
-            sev:"warn",
-            title:"קצב הוצאות גבוה מהמתוכנן",
-            body:`עברו ${dayNum} ימים (${Math.round(monthProgress*100)}%) והוצאת ${fmtN(varSpent)} מתוך מסגרת משתנה ${fmtN(varBudget)}. כדי לחזור למסלול — כוון לכ־${fmtN(Math.max(0, (varBudget-varSpent)/daysLeft))} ליום בהוצאות משתנות (פחות ב־~${fmtN(dailyCut)} מהקצב הנוכחי).`,
-            actionLabel:"החודש",
-            action:()=>showPage("budget")
-          });
-        } else if(varSpent < fair*0.55 && fair-varSpent>350 && monthProgress>0.3){
-          const room = Math.min(Math.round(fair-varSpent), 700);
-          push({
-            sev:"good",
-            title:"קצב חסכוני — אפשר לחסוך עכשיו",
-            body:`הוצאת רק ${fmtN(varSpent)} מתוך ~${fmtN(Math.round(fair))} שהיו «מותרים» עד היום. אפשר להעביר ${fmtN(room)} לחיסכון בלי לשבור את התקציב.`,
-            actionLabel:"תחזית",
-            action:()=>showPage("forecast")
-          });
-        }
-      }
-
-      // ===== EXPECTED EXPENSES =====
-      const openExp=(state.expectedExpenses||[]).filter(e=>e.month===mk && !e.paid);
-      if(openExp.length){
-        const sum=openExp.reduce((a,e)=>a+(Number(e.amount)||0),0);
-        const soon = openExp.filter(e=>{
-          const d=String(e.dueDate||e.date||"");
-          if(!d) return false;
-          const dt=new Date(d);
-          if(isNaN(dt)) return false;
-          const diff=(dt-now)/(86400000);
-          return diff>=-1 && diff<=7;
-        });
-        const names=openExp.slice(0,3).map(e=>e.name||e.learnedCategory||"הוצאה").join(" · ");
-        push({
-          sev: soon.length ? "warn" : "info",
-          title: soon.length
-            ? `${soon.length} הוצאות צפויות בקרוב (סה״כ פתוחות: ${openExp.length})`
-            : `${openExp.length} הוצאות צפויות פתוחות`,
-          body:`סה״כ ${fmtN(sum)}${names?` · ${names}`:""}. סמן כשולמו אחרי התשלום — התחזית מתעדכנת בהתאם.`,
-          actionLabel:"פתח צפויות",
-          action:()=>{ if(typeof openExpectedExpensesBreakdown==="function") openExpectedExpensesBreakdown(); },
-          quickPayId: openExp[0]?.id
-        });
-      }
-
-      // ===== FORECAST =====
-      if(projected!==null){
-        if(projected < 0){
-          push({
-            sev:"bad",
-            title:"תחזית סוף חודש שלילית",
-            body:`חסרים כ־${fmtN(Math.abs(projected))}. סדר עדיפויות: 1) עצור משתנות 2) דחה לא-דחוף 3) בדוק צפויות שטרם שולמו. כל ${fmtN(100)} שתחסכו משפרים את הסיום.`,
-            actionLabel:"תחזית",
-            action:()=>showPage("forecast")
-          });
-        } else if(projected < 250 && isCur && daysLeft<=10){
-          push({
-            sev:"warn",
-            title:"מרווח סיום דק",
-            body:`תחזית ~${fmtN(projected)} ל־${daysLeft} ימים. השבועות הקרובים: רק הכרחי.`,
-            actionLabel:"תחזית",
-            action:()=>showPage("forecast")
-          });
-        } else if(projected > 700){
-          const suggest = Math.min(Math.round(projected*0.35), 900);
-          push({
-            sev:"good",
-            title:"מרווח חיובי — הזדמנות לחיסכון",
-            body:`לפי התחזית יישאר כ־${fmtN(projected)}. העבר לפחות ${fmtN(suggest)} ל«תכנית חיסכון» לפני שזה «נעלם» בקניות קטנות.`,
-            actionLabel:"תחזית",
-            action:()=>showPage("forecast")
-          });
-        }
-      }
-
-      // ===== DAILY BUDGET =====
-      if(isCur && projected!==null && daysLeft>0 && projected>=0){
-        const daily = projected / daysLeft;
-        if(daily < 90){
-          push({
-            sev:"info",
-            title:`תקציב יומי מומלץ: ~${fmtN(daily)}`,
-            body:`כדי לסיים חיובי נשארו ${daysLeft} ימים. תכנן מראש קניות גדולות (סופר, דלק) ולא «על הדרך».`,
-            actionLabel:"החודש",
-            action:()=>showPage("budget")
-          });
-        }
-      }
-
-      // ===== CONCENTRATION =====
-      const top = Object.entries(spent).sort((a,b)=>b[1]-a[1]);
-      if(top.length && expenseTotal>400){
-        const [topCat, topAmt] = top[0];
-        const share = topAmt / expenseTotal;
-        if(share>=0.25 && topAmt>=350 && !isRigid(topCat)){
-          push({
-            sev:"info",
-            title:`«${topCat}» = ${Math.round(share*100)}% מההוצאות`,
-            body:`${fmtN(topAmt)} מתוך ${fmtN(expenseTotal)}. זו הנקודה עם ההשפעה הכי גדולה אם רוצים לקצץ.`,
-            actionLabel:"פירוט הוצאות",
-            action:()=>{ if(typeof openFinanceBreakdown==="function") openFinanceBreakdown("expenses"); }
-          });
-        }
-        // Second place tip if discretionary
-        if(top.length>=2){
-          const [c2,a2]=top[1];
-          if(!isRigid(c2) && a2>=300 && (a2/expenseTotal)>=0.12){
-            const B2=Number(budgets[c2]||0);
-            if(B2>0 && a2>B2*0.8){
-              push({
-                sev:"info",
-                title:`גם «${c2}» לוחצת (${fmtN(a2)})`,
-                body: B2 ? `${fmtN(a2)} מתוך מסגרת ${fmtN(B2)}.` : `${fmtN(a2)} החודש.`,
-                actionLabel:"פירוט",
-                action:()=>{ if(typeof openFinanceBreakdown==="function") openFinanceBreakdown("expenses"); }
-              });
-            }
-          }
-        }
-      }
-
-      // ===== SPIKE DAYS =====
-      const dayEntries = Object.entries(byDay).sort((a,b)=>b[1]-a[1]);
-      if(dayEntries.length>=3){
-        const [spikeDay, spikeAmt] = dayEntries[0];
-        const avg = expenseTotal / Math.max(1, dayEntries.length);
-        if(spikeAmt > avg*2.2 && spikeAmt>350){
-          push({
-            sev:"info",
-            title:`יום חריג: ${spikeDay}`,
-            body:`${fmtN(spikeAmt)} ביום אחד (ממוצע יומי ~${fmtN(avg)}). אם זו הייתה חריגה חד־פעמית — סמן לעצמך לא לחזור עליה השבוע.`,
-            actionLabel:"עבר וניתוח",
-            action:()=>showPage("annual")
-          });
-        }
-      }
-
-      // ===== DISCRETIONARY NEAR FULL =====
-      ["מדיה","אוכל בחוץ","בילויים","קניות לבית","ביגוד","אלכוהול"].forEach(c=>{
-        const s=spent[c]||0, B=Number(budgets[c]||0);
-        if(s>0 && B>0 && s>B*0.85 && !tips.some(t=>String(t.title).includes(c))){
-          push({
-            sev:"warn",
-            title:`«${c}» כמעט מלא`,
-            body:`${fmtN(s)} / ${fmtN(B)}. בדוק מנויים או הרגל חוזר שאפשר להוריד החודש.`,
-            actionLabel:"פירוט",
-            action:()=>{ if(typeof openFinanceBreakdown==="function") openFinanceBreakdown("expenses"); }
-          });
-        }
-      });
-
-      // ===== CREDIT AUDIT =====
-      try{
-        const rows=(state.creditCardAudit&&state.creditCardAudit.rows)||[];
-        const openCredit=rows.filter(r=>!["matched","matched-corrected","manual-reported","ignored"].includes(r.status));
-        if(openCredit.length){
-          push({
-            sev:"warn",
-            title:`${openCredit.length} עסקאות אשראי לא מותאמות`,
-            body:"בלי סגירת ההתאמה מול דוח האשראי — התקציב עלול להציג סכומים לא מדויקים.",
-            actionLabel:"הגדרות",
-            action:()=>{ showPage("settings"); setTimeout(()=>$("creditAuditCard")?.scrollIntoView({behavior:"smooth"}),120); }
-          });
-        }
-      }catch(e){}
-
-      // ===== PREV MONTH COMPARE =====
-      try{
-        if(typeof monthKeyShiftKey==="function"){
-          const prevMk = monthKeyShiftKey(mk, -1);
-          const prevTx = txAll.filter(x => bm(x) === prevMk);
-          let prevExp=0;
-          prevTx.filter(x=>(x.type||"").toLowerCase()==="expense").forEach(x=>{
-            const c=typeof mapCat==="function"?mapCat(x.category):x.category;
-            if(c==="תכנית חיסכון"||c==="חיסכון") return;
-            prevExp += typeof expenseAmount==="function"?expenseAmount(x):Math.abs(Number(x.amount||0));
-          });
-          if(prevExp>0 && expenseTotal>prevExp*1.12 && expenseTotal-prevExp>250){
-            push({
-              sev:"info",
-              title:"הוצאות גבוהות מחודש שעבר",
-              body:`החודש ${fmtN(expenseTotal)} מול ${fmtN(prevExp)} (+${fmtN(expenseTotal-prevExp)}). פתח «עבר וניתוח» כדי לראות איפה הקפיצה.`,
-              actionLabel:"עבר וניתוח",
-              action:()=>showPage("annual")
-            });
-          } else if(prevExp>0 && expenseTotal<prevExp*0.88 && prevExp-expenseTotal>250){
-            push({
-              sev:"good",
-              title:"חסכת ביחס לחודש שעבר",
-              body:`${fmtN(expenseTotal)} מול ${fmtN(prevExp)} (−${fmtN(prevExp-expenseTotal)}). שמור על הקצב.`,
-              actionLabel:"עבר וניתוח",
-              action:()=>showPage("annual")
-            });
-          }
-        }
-      }catch(e){}
-
-      // ===== SAVING TARGET =====
-      const savingTarget = Number(state.settings?.savingTarget||0);
-      if(savingTarget>0){
-        if(savingOut >= savingTarget){
-          push({
-            sev:"good",
-            title:"יעד החיסכון החודשי הושג",
-            body:`הועבר ${fmtN(savingOut)} מתוך יעד ${fmtN(savingTarget)}. כל הכבוד.`,
-            actionLabel:"החודש",
-            action:()=>showPage("budget")
-          });
-        } else if(isCur && monthProgress>0.4){
-          const left = savingTarget - savingOut;
-          push({
-            sev:"info",
-            title:`חסרים ${fmtN(left)} ליעד חיסכון`,
-            body:`יעד ${fmtN(savingTarget)} · בוצע ${fmtN(savingOut)}. ${projected!==null && projected>=left ? "יש מרווח בתחזית — אפשר להשלים לפני סוף החודש." : "בדוק אם אפשר להשלים בלי לשבור מסגרות."}`,
-            actionLabel:"תחזית",
-            action:()=>showPage("forecast")
-          });
-        }
-      }
-
-      // ===== END OF MONTH URGENCY =====
-      if(isCur && daysLeft<=5){
-        push({
-          sev: (projected!==null && projected<200) ? "warn" : "info",
-          title:`סוף חודש — נותרו ${daysLeft} ימים`,
-          body: projected!==null
-            ? `תחזית סיום: ${fmtN(projected)}. הימנע מ«רק הפעם» בימים האלה.`
-            : "סיים להתאים אשראי וסמן צפויות ששולמו.",
-          actionLabel:"החודש",
-          action:()=>showPage("budget")
-        });
-      }
-
-      // ===== DEFAULT =====
-      if(!tips.some(t=>t.sev==="bad"||t.sev==="warn")){
-        push({
-          sev:"good",
-          title:"אתה על המסלול",
-          body: isCur
-            ? `אין חריגות קריטיות. נותרו ${daysLeft} ימים${projected!==null?` · תחזית ${fmtN(projected)}`:""}. המשך בקצב הנוכחי.`
-            : "אין חריגות קריטיות בחודש שנבחר.",
-          actionLabel:"החודש",
-          action:()=>showPage("budget")
-        });
-      }
-    }catch(e){
-      console.error("coach tips", e);
-      push({sev:"info", title:"לא הצלחתי לנתח", body:String(e.message||e), action:null});
-    }
-    tips.sort((a,b)=>(rank[a.sev]??9)-(rank[b.sev]??9));
-    // de-dupe similar titles
-    const seen=new Set();
-    const out=[];
-    for(const t of tips){
-      const k=String(t.title).slice(0,24);
-      if(seen.has(k)) continue;
-      seen.add(k);
-      out.push(t);
-      if(out.length>=8) break;
-    }
-    return out;
-  }
-
-  function scoreFromTips(tips, projected){
-    if(tips.some(t=>t.sev==="bad")) return {label:"דורש תשומת לב", color:"#b42318", hint:"יש חריגות או תחזית שלילית — כדאי לפעול השבוע."};
-    if(tips.some(t=>t.sev==="warn")) return {label:"בסדר עם נקודות לשיפור", color:"#b54708", hint:"אין אש, אבל יש כמה דברים שכדאי לטפל בהם."};
-    if(projected!==null && projected>800) return {label:"מצב מצוין", color:"#0d7a4f", hint:"יש מרווח טוב. שקול להגדיל חיסכון."};
-    return {label:"על המסלול", color:"#16803c", hint:"החודש מתנהל כמתוכנן."};
-  }
-
-  window.renderCoachPage = function(){
-    const $ = (id)=>document.getElementById(id);
-    const fmtN = (n)=> new Intl.NumberFormat("he-IL",{style:"currency",currency:"ILS",maximumFractionDigits:0}).format(Number(n||0));
-    try{
-      const scoreEl = $("coachScore");
-      const hintEl = $("coachScoreHint");
-      const list = $("coachList");
-      if(scoreEl) scoreEl.textContent = "…";
-      if(hintEl) hintEl.textContent = "מחשב המלצות…";
-
-      const mk = ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : localMonthKey());
-      let tips = [];
-      try{
-        tips = (typeof buildCoachTips==="function") ? buildCoachTips(mk) : [];
-      }catch(err){
-        console.error("buildCoachTips", err);
-        tips = [{sev:"info", title:"שגיאה בניתוח", body:String(err.message||err), action:null}];
-      }
-
-      let projected = null;
-      try{
-        if(typeof rc41ForecastForMonth==="function"){
-          const f = rc41ForecastForMonth(mk);
-          if(f && Number.isFinite(Number(f.projectedBalance))) projected = Number(f.projectedBalance);
-        }
-      }catch(e){}
-
-      let sc = {label:"על המסלול", color:"#16803c", hint:"החודש מתנהל כמתוכנן."};
-      try{
-        if(typeof scoreFromTips==="function") sc = scoreFromTips(tips, projected);
-        else if(tips.some(t=>t.sev==="bad")) sc = {label:"דורש תשומת לב", color:"#b42318", hint:"יש חריגות שכדאי לטפל בהן."};
-        else if(tips.some(t=>t.sev==="warn")) sc = {label:"בסדר עם נקודות לשיפור", color:"#b54708", hint:"יש כמה נקודות לשים לב."};
-      }catch(e){}
-
-      if(scoreEl){ scoreEl.textContent = sc.label; scoreEl.style.color = sc.color; }
-      if(hintEl){
-        let extra = projected!==null ? ` · תחזית: ${fmtN(projected)}` : "";
-        hintEl.textContent = (sc.hint||"") + extra;
-      }
-
-      if(list){
-        if(!tips.length){
-          list.innerHTML = '<div class="coach-empty">אין עדיין מספיק נתונים. ייבא הוצאות או בחר חודש עם נתונים.</div>';
-        }else{
-          const icon = {bad:"🔴", warn:"🟠", info:"🔵", good:"🟢"};
-          const esc = (v)=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
-          list.innerHTML = tips.map((t,i)=>{
-            let actions = "";
-            if(t.quickPayId) actions += `<button type="button" class="secondary" data-pay="${escH(t.quickPayId)}">סמן שולם</button>`;
-            if(t.actionLabel) actions += `<button type="button" data-act="${i}">${esc(t.actionLabel)}</button>`;
-            return `<div class="coach-tip sev-${escH(t.sev||"info")}">
-              <div class="tip-top">
-                <span class="tip-icon">${icon[t.sev]||"💡"}</span>
-                <div class="tip-body"><b>${esc(t.title)}</b><small>${esc(t.body||"")}</small></div>
-              </div>
-              ${actions?`<div class="tip-actions">${actions}</div>`:""}
-            </div>`;
-          }).join("");
-
-          list.querySelectorAll("button[data-act]").forEach(btn=>{
-            btn.addEventListener("click", ()=>{
-              const idx = Number(btn.getAttribute("data-act"));
-              const tip = tips[idx];
-              try{ tip && tip.action && tip.action(); }catch(e){ console.error(e); }
-            });
-          });
-          list.querySelectorAll("button[data-pay]").forEach(btn=>{
-            btn.addEventListener("click", (ev)=>{
-              ev.stopPropagation();
-              const id = btn.getAttribute("data-pay");
-              try{
-                if(typeof toggleExpected==="function") toggleExpected(id);
-                renderCoachPage();
-              }catch(e){ console.error(e); }
-            });
-          });
-        }
-      }
-    }catch(e){
-      console.error("renderCoachPage", e);
-      const scoreEl = document.getElementById("coachScore");
-      const hintEl = document.getElementById("coachScoreHint");
-      const list = document.getElementById("coachList");
-      if(scoreEl) scoreEl.textContent = "שגיאה";
-      if(hintEl) hintEl.textContent = String(e.message||e);
-      if(list) list.innerHTML = '<div class="coach-empty">לא הצלחתי לטעון המלצות. רענן את הדף.</div>';
-    }
-  };
-
-  // Ensure tips refresh when opening coach via bottom nav even if showPage missed
-  document.addEventListener("click", function(ev){
-    const t = ev.target.closest && ev.target.closest("#modernCoachTab, [onclick*=\"showPage('coach')\"]");
-    if(t){ setTimeout(function(){ try{ renderCoachPage(); }catch(e){} }, 50); }
-  }, true);
-
-  function providerConfig(){
-    let provider = "gemini";
-    let key = "";
-    try{
-      key = localStorage.getItem("budgetCoachApiKey") || "";
-      provider = localStorage.getItem("budgetCoachApiProvider") || "gemini";
-    }catch(e){}
-    // Note: intentionally NOT reading from state.settings — the API key must stay device-local
-    // and never enter the object that gets synced to the cloud.
-    if(provider === "openai"){
-      return {
-        provider: "openai",
-        url: "https://api.openai.com/v1/chat/completions",
-        model: "gpt-4o-mini",
-        key, name: "OpenAI"
-      };
-    }
-    if(provider === "xai"){
-      return {
-        provider: "xai",
-        url: "https://api.x.ai/v1/chat/completions",
-        model: "grok-4-1-fast-non-reasoning",
-        key, name: "xAI"
-      };
-    }
-    if(provider === "groq"){
-      // Groq's free tier needs no credit card and is OpenAI-compatible, so it reuses
-      // the same request/response handling as the "openai"/"xai" branches below.
-      return {
-        provider: "groq",
-        url: "https://api.groq.com/openai/v1/chat/completions",
-        // Groq deprecated llama-3.3-70b-versatile (decommissioned Aug 16, 2026);
-        // openai/gpt-oss-120b is their recommended free-tier replacement.
-        model: "openai/gpt-oss-120b",
-        key, name: "Groq"
-      };
-    }
-    if(provider === "claude"){
-      // Anthropic's Messages API — a different request/response shape than the
-      // OpenAI-style providers above, handled by its own branch wherever it's called.
-      // Note: this needs a separate Anthropic Console API key with its own billing;
-      // a claude.ai Pro/Max subscription does not include API access.
-      return {
-        provider: "claude",
-        url: "https://api.anthropic.com/v1/messages",
-        model: "claude-sonnet-5",
-        key, name: "Claude"
-      };
-    }
-    // Google Gemini — free-tier friendly model
-    const model = "gemini-3.6-flash";
-    return {
-      provider: "gemini",
-      url: "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(key),
-      model,
-      key, name: "Gemini"
-    };
-  }
-
-  async function fetchWithTimeout(url, options, ms){
-    const ctrl = new AbortController();
-    const t = setTimeout(()=>ctrl.abort(), ms);
-    try{
-      return await fetch(url, { ...options, signal: ctrl.signal });
-    } finally {
-      clearTimeout(t);
-    }
-  }
-  // Exposed so the fund-document-import feature (defined elsewhere) can reuse the
-  // same provider/key resolution and timeout-guarded fetch as the AI coach.
-  window.providerConfig = providerConfig;
-  window.fetchWithTimeout = fetchWithTimeout;
-
-  window.askCoachAI = async function(){
-    const box=$("coachAiBox");
-    const status=$("coachAiStatus");
-    const answer=$("coachAiAnswer");
-    const title=$("coachAiTitle");
-    const btn=$("coachAskAiBtn");
-    if(!box||!status||!answer) return;
-
-    if(typeof ensureV4State==="function") ensureV4State();
-    const cfg = providerConfig();
-    if(!cfg.key){
-      box.style.display="block";
-      if(title) title.textContent="חסר מפתח API";
-      status.textContent="עבור להגדרות → «מפתח AI» → בחר Gemini → הזן מפתח → שמור.";
-      answer.textContent="";
-      showPage("settings");
-      setTimeout(()=>$("coachApiKey")?.focus(), 200);
-      return;
-    }
-
-    box.style.display="block";
-    if(title) title.textContent=`ייעוץ AI (${cfg.name})`;
-    status.textContent="שולח נתונים למודל… (עד 25 שניות)";
-    answer.textContent="";
-    if(btn){ btn.disabled=true; btn.textContent="⏳ מנתח…"; }
-
-    const mk=monthKey();
-    let ctx, userPrompt;
-    try{
-      ctx = buildFinancialContext(mk);
-      userPrompt = buildPrompt(ctx);
-    }catch(e){
-      status.textContent="שגיאה בהכנת הנתונים";
-      answer.textContent=String(e.message||e);
-      if(btn){ btn.disabled=false; btn.textContent="✨ שאל את ה-AI לייעוץ אישי"; }
-      return;
-    }
-    const systemText = "אתה מאמן פיננסי אישי בעברית. תשובות קצרות, מעשיות, בלי הקדמות מיותרות.";
-
-    try{
-      let textOut = "";
-      if(cfg.provider === "gemini"){
-        const body = {
-          contents: [{
-            role: "user",
-            parts: [{ text: systemText + "\n\n" + userPrompt }]
-          }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 1200,
-            thinkingConfig: {
-              thinkingLevel: "minimal",
-              includeThoughts: false
-            }
-          }
-        };
-        let res;
-        try{
-          res = await fetchWithTimeout(cfg.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body)
-          }, 30000);
-        }catch(netErr){
-          if(netErr && netErr.name === "AbortError"){
-            throw new Error("הבקשה ארכה יותר מדי (timeout). בדוק אינטרנט או נסה שוב.");
-          }
-          throw new Error("לא ניתן להתחבר ל-Gemini. ייתכן חסימת רשת/CORS בדפדפן.\n\n" + String(netErr.message||netErr));
-        }
-        const data = await res.json().catch(()=>({}));
-        if(!res.ok){
-          const msg = data?.error?.message || data?.message || res.statusText || ("שגיאה "+res.status);
-          if(/API key not valid|API_KEY_INVALID/i.test(msg)){
-            throw new Error("מפתח Gemini לא תקין. צור מפתח חדש ב-aistudio.google.com/apikey");
-          }
-          if(/no longer available|not found|is not found for API version/i.test(msg)){
-            throw new Error("המודל לא זמין. עדכן את האפליקציה או בחר מודל אחר.\n\n" + msg);
-          }
-          if(/quota|rate limit|RESOURCE_EXHAUSTED/i.test(msg)){
-            throw new Error("חרגת ממכסת Gemini החינמית. נסה שוב מאוחר יותר.\n\n" + msg);
-          }
-          throw new Error(msg);
-        }
-        // Collect answer text; skip thought parts
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const answerParts = parts.filter(p => p && typeof p.text === "string" && !p.thought);
-        textOut = (answerParts.length ? answerParts : parts)
-          .map(p => (p && p.text) ? p.text : "")
-          .join("\n")
-          .trim();
-        // Strip draft / English meta leakage
-        textOut = textOut
-          .replace(/\*\*/g, "")
-          .replace(/Draft:\s*\d+/gi, "")
-          .replace(/Refine bullets[\s\S]*/gi, "")
-          .replace(/points in 4-6 clear recommendations/gi, "")
-          .replace(/remaining budgets like[\s\S]*/gi, "")
-          .trim();
-        // Prefer the most Hebrew-heavy segment if model mixed draft+answer
-        if(textOut){
-          const chunks = textOut.split(/\n{2,}/);
-          let best = textOut, bestScore = -1;
-          for(const ch of chunks){
-            const h = (ch.match(/[\u0590-\u05FF]/g) || []).length;
-            if(h > bestScore){ bestScore = h; best = ch; }
-          }
-          if(bestScore >= 20) textOut = best.trim();
-          const hebrewChars = (textOut.match(/[\u0590-\u05FF]/g) || []).length;
-          if(hebrewChars < 20){
-            throw new Error("התקבלה תשובה לא תקינה מהמודל. נסה שוב פעם אחת.");
-          }
-        }
-        if(!textOut){
-          const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || "";
-          throw new Error("המודל החזיר תשובה ריקה" + (reason ? " ("+reason+")" : ""));
-        }
-      } else if(cfg.provider === "claude"){
-        const body = {
-          model: cfg.model,
-          max_tokens: 900,
-          system: systemText,
-          messages: [{role:"user", content: userPrompt}]
-        };
-        let res;
-        try{
-          res = await fetchWithTimeout(cfg.url, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-api-key": cfg.key,
-              "anthropic-version": "2023-06-01",
-              // Anthropic requires this exact opt-in header for browser-based (CORS) calls;
-              // it's the standard "bring your own key" client-side pattern for this API.
-              "anthropic-dangerous-direct-browser-access": "true"
-            },
-            body: JSON.stringify(body)
-          }, 25000);
-        }catch(netErr){
-          if(netErr && netErr.name === "AbortError"){
-            throw new Error("הבקשה ארכה יותר מדי (timeout). בדוק אינטרנט או נסה שוב.");
-          }
-          throw new Error("לא ניתן להתחבר ל-Claude.\n\n" + String(netErr.message||netErr));
-        }
-        const data = await res.json().catch(()=>({}));
-        if(!res.ok){
-          const msg = data?.error?.message || res.statusText || ("שגיאה "+res.status);
-          if(/credit balance is too low/i.test(msg)){
-            throw new Error("אין יתרת קרדיט ב-API של Claude. שים לב: מנוי ל-claude.ai (Pro/Max) לא כולל גישת API — נדרש חשבון נפרד ב-console.anthropic.com עם אמצעי תשלום. "+msg);
-          }
-          if(/invalid x-api-key|authentication_error/i.test(msg)){
-            throw new Error("מפתח Claude לא תקין. ודא שיצרת אותו ב-console.anthropic.com (לא claude.ai).");
-          }
-          throw new Error(msg);
-        }
-        textOut = (data?.content||[]).filter(b=>b&&b.type==="text").map(b=>b.text).join("\n").trim();
-        if(!textOut) throw new Error("המודל החזיר תשובה ריקה");
-      } else {
-        const body = {
-          model: cfg.model,
-          temperature: 0.4,
-          max_tokens: 900,
-          messages: [
-            {role:"system", content: systemText},
-            {role:"user", content: userPrompt}
-          ]
-        };
-        let res;
-        try{
-          res = await fetchWithTimeout(cfg.url, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": "Bearer " + cfg.key
-            },
-            body: JSON.stringify(body)
-          }, 25000);
-        }catch(netErr){
-          if(netErr && netErr.name === "AbortError"){
-            throw new Error("הבקשה ארכה יותר מדי (timeout). בדוק אינטרנט או נסה שוב.");
-          }
-          throw new Error("לא ניתן להתחבר ל-API.\n\n" + String(netErr.message||netErr));
-        }
-        const data = await res.json().catch(()=>({}));
-        if(!res.ok){
-          const msg = data?.error?.message || data?.message || res.statusText || ("שגיאה "+res.status);
-          throw new Error(msg);
-        }
-        textOut = (data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || "").trim();
-        if(!textOut) throw new Error("המודל החזיר תשובה ריקה");
-      }
-      status.textContent = `עודכן · ${new Date().toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})}`;
-      answer.textContent = textOut;
-      if(typeof pushChangeLog==="function") pushChangeLog("ייעוץ AI התקבל מהמאמן ("+cfg.name+")");
-    }catch(err){
-      console.error("coach AI", err);
-      status.textContent = "שגיאה בקריאה ל-API";
-      let hint = String(err.message||err);
-      if(/Failed to fetch|NetworkError|CORS|Failed to connect/i.test(hint)){
-        hint += "\n\nטיפ: במובייל לפעמים הדפדפן חוסם. נסה בכרום במחשב, או ודא שהמפתח לא מוגבל לדומיין מסוים ב-Google AI Studio.";
-      }
-      answer.textContent = hint;
-    }finally{
-      if(btn){ btn.disabled=false; btn.textContent="✨ שאל את ה-AI לייעוץ אישי"; }
-    }
-  };
-
-  function hookRender(){
-    if(typeof render !== "function" || render.__coachHooked) return;
-    const prev = render;
-    window.render = function(){
-      const r = prev.apply(this, arguments);
-      try{
-        if($("coachPage")?.classList.contains("active")) renderCoachPage();
-      }catch(e){}
-      return r;
-    };
-    render.__coachHooked = true;
-  }
-
-  function boot(){
-    hookRender();
-    try{ loadCoachApiSettings(); }catch(e){}
-  }
-  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded", ()=>setTimeout(boot,120));
-  else setTimeout(boot,120);
-  window.addEventListener("load", ()=>setTimeout(boot,450));
-})();
-</script>
 
 
 
@@ -15459,7 +14456,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
 </script>
 
 <script>
-/* ===== נעילת אפליקציה (קוד + ביומטרי) ===== local to this device; never synced */
+/* ===== נעילת מסך (קוד + ביומטרי) ===== screen lock only — does not encrypt data; local to this device, never synced */
 (function(){
   const KEY="budgetLockV1", $=id=>document.getElementById(id), root=document.documentElement;
   const te=new TextEncoder();
@@ -15512,7 +14509,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         if(!email||typeof supabaseClient==="undefined"||!supabaseClient){ msg("לא ניתן לאמת כרגע — בדוק חיבור לאינטרנט"); return; }
         const r=await supabaseClient.auth.signInWithPassword({email,password:pw});
         if(r.error){ msg("הסיסמה שגויה"); return; }
-        setCfg(null); $("blPw").value=""; unlock(); try{ flashLock("הנעילה אופסה. אפשר להגדיר קוד חדש בהגדרות"); }catch(e){}
+        setCfg(null); $("blPw").value=""; unlock(); try{ flashLock("נעילת המסך אופסה. אפשר להגדיר קוד חדש בהגדרות"); }catch(e){}
       }catch(e){ msg("האיפוס נכשל"); }
     };
   }
@@ -15536,7 +14533,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     if(a!==b){ e.textContent="שני הקודים אינם זהים"; return; }
     const salt=b64(crypto.getRandomValues(new Uint8Array(16))), old=cfg()||{};
     setCfg({v:1,salt,hash:await hashPin(a,salt),mins:old.mins==null?1:old.mins,bio:old.bio||null,email:(window.cloudUserObj&&cloudUserObj.email)||old.email||"",fails:0,until:0});
-    $("blNew1").value=$("blNew2").value=""; e.textContent=""; renderCard(); try{ flashLock("קוד הנעילה נשמר"); }catch(x){}
+    $("blNew1").value=$("blNew2").value=""; e.textContent=""; renderCard(); try{ flashLock("קוד נעילת המסך נשמר"); }catch(x){}
   }
   async function enableBio(){
     const e=$("blSetErr");
@@ -15550,14 +14547,14 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   function renderCard(){
     const box=$("blCardBody"); if(!box) return; const c=cfg();
     if(!c){
-      box.innerHTML='<div class="muted tiny">הגנה על האפליקציה בקוד (ובטביעת אצבע/פנים). הקוד נשמר רק במכשיר הזה.</div>'
+      box.innerHTML='<div class="muted tiny">נעילת מסך בקוד (ובטביעת אצבע/פנים). היא מגנה מפני צפייה במסך כשמישהו מחזיק את הטלפון, אבל אינה מצפינה את הנתונים — הם נשמרים במכשיר כרגיל. הקוד נשמר רק במכשיר הזה.</div>'
         +'<input type="password" inputmode="numeric" id="blNew1" placeholder="קוד חדש (4–8 ספרות)" style="margin-top:8px"><input type="password" inputmode="numeric" id="blNew2" placeholder="חזור על הקוד" style="margin-top:6px">'
-        +'<div class="muted tiny" id="blSetErr" style="color:#c0392b;min-height:18px"></div><button id="blSetBtn" style="margin-top:4px">הפעל נעילה</button>';
+        +'<div class="muted tiny" id="blSetErr" style="color:#c0392b;min-height:18px"></div><button id="blSetBtn" style="margin-top:4px">הפעל נעילת מסך</button>';
       $("blSetBtn").onclick=setPin; return;
     }
-    box.innerHTML='<div class="muted tiny">✓ הנעילה פעילה במכשיר הזה'+(c.bio?" · טביעת אצבע/פנים פעילה":"")+'</div>'
+    box.innerHTML='<div class="muted tiny">✓ נעילת המסך פעילה במכשיר הזה'+(c.bio?" · טביעת אצבע/פנים פעילה":"")+'<br>היא מגנה על הצפייה במסך, אבל אינה מצפינה את הנתונים.</div>'
       +'<label class="muted tiny" style="display:block;margin-top:8px">נעילה אוטומטית אחרי חזרה לאפליקציה:</label><select id="blMins" style="margin-top:4px"><option value="0">מיד</option><option value="1">אחרי דקה</option><option value="5">אחרי 5 דקות</option><option value="15">אחרי 15 דקות</option></select>'
-      +'<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="secondary" id="blLockNow">נעל עכשיו</button>'+(c.bio?'<button class="secondary" id="blBioOff">בטל ביומטרי</button>':'<button class="secondary" id="blBioOn">הפעל טביעת אצבע / פנים</button>')+'<button class="secondary" id="blChg">שנה קוד</button><button class="danger" id="blOff">כבה נעילה</button></div>'
+      +'<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="secondary" id="blLockNow">נעל עכשיו</button>'+(c.bio?'<button class="secondary" id="blBioOff">בטל ביומטרי</button>':'<button class="secondary" id="blBioOn">הפעל טביעת אצבע / פנים</button>')+'<button class="secondary" id="blChg">שנה קוד</button><button class="danger" id="blOff">כבה נעילת מסך</button></div>'
       +'<div id="blChgBox" style="display:none;margin-top:8px"><input type="password" inputmode="numeric" id="blNew1" placeholder="קוד חדש (4–8 ספרות)"><input type="password" inputmode="numeric" id="blNew2" placeholder="חזור על הקוד" style="margin-top:6px"><button id="blSetBtn" style="margin-top:6px">שמור קוד חדש</button></div>'
       +'<div class="muted tiny" id="blSetErr" style="color:#c0392b;min-height:18px;margin-top:4px"></div>';
     $("blMins").value=String(c.mins==null?1:c.mins);
@@ -15568,14 +14565,14 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     $("blChg").onclick=()=>{ $("blChgBox").style.display="block"; };
     $("blSetBtn").onclick=setPin;
     $("blOff").onclick=async()=>{
-      const p=prompt("להשבתת הנעילה הקלד את הקוד הנוכחי:"); if(p==null) return;
-      if(await hashPin(p.trim(),c.salt)===c.hash){ setCfg(null); renderCard(); try{ flashLock("הנעילה כבויה"); }catch(x){} } else $("blSetErr").textContent="קוד שגוי";
+      const p=prompt("להשבתת נעילת המסך הקלד את הקוד הנוכחי:"); if(p==null) return;
+      if(await hashPin(p.trim(),c.salt)===c.hash){ setCfg(null); renderCard(); try{ flashLock("נעילת המסך כבויה"); }catch(x){} } else $("blSetErr").textContent="קוד שגוי";
     };
   }
   function addCard(){
     const page=$("settingsPage"); if(!page||$("blCard")) return;
     const card=document.createElement("div"); card.className="card"; card.id="blCard";
-    card.innerHTML='<b>🔒 נעילת אפליקציה</b><div id="blCardBody" style="margin-top:8px"></div>';
+    card.innerHTML='<b>🔒 נעילת מסך</b><div id="blCardBody" style="margin-top:8px"></div>';
     page.insertBefore(card,page.firstChild); renderCard();
   }
   function init(){ buildPad(); dots(); wireForgot(); if(cfg()&&root.classList.contains("bl-locked")){ showBio(true); } addCard(); }
@@ -15733,20 +14730,46 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   css.textContent="#mfaGate{position:fixed;inset:0;z-index:2147482000;background:linear-gradient(160deg,#272b3d,#3b3366);color:#fff;display:none;align-items:center;justify-content:center;direction:rtl;padding:20px;box-sizing:border-box;text-align:center}#mfaGate .b{width:min(340px,100%)}#mfaGate input{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:0;font-size:24px;letter-spacing:8px;text-align:center;direction:ltr;margin:12px 0}#mfaGate button{width:100%;padding:13px;border-radius:12px;border:0;font-weight:800;font-size:16px;background:#fff;color:#2c2f48;margin-top:6px}#mfaGate button.l{background:none;color:#cfd3ff;text-decoration:underline;font-weight:600}#mfaErr{color:#ffb4b4;min-height:20px;font-weight:700}#mfaQr img{width:200px;height:200px;background:#fff;border-radius:12px;padding:6px}";
   document.head.appendChild(css);
   const gate=document.createElement("div"); gate.id="mfaGate";
-  gate.innerHTML='<div class="b"><div style="font-size:42px">🛡️</div><h2 style="color:#fff;margin:4px 0">אימות דו-שלבי</h2><div style="opacity:.85;font-size:14px">הקלד את הקוד בן 6 הספרות מאפליקציית האימות</div><input id="mfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••"><div id="mfaErr"></div><button id="mfaOk">אימות</button><button class="l" id="mfaOut">התנתק מהענן</button></div>';
+  gate.innerHTML='<div class="b"><div style="font-size:42px">🛡️</div><h2 style="color:#fff;margin:4px 0">אימות דו-שלבי</h2><div id="mfaSub" style="opacity:.85;font-size:14px">הקלד את הקוד בן 6 הספרות מאפליקציית האימות</div><input id="mfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••"><div id="mfaErr"></div><button id="mfaOk">אימות</button><button id="mfaRetry" style="display:none">נסה שוב</button><button class="l" id="mfaOut">התנתק מהענן</button></div>';
   document.body.appendChild(gate);
 
+  /* Stage 4 fail-closed: a failed/unavailable MFA check blocks entry with a
+     clear error and a retry — it never silently lets the session through.
+     Returns {} when no second factor is needed, {factor} when a code is
+     required, or {error} when the check itself could not be completed. */
   async function needs(){
-    const c=cli(); if(!c||!c.auth.mfa) return null;
-    const {data,error}=await c.auth.mfa.getAuthenticatorAssuranceLevel(); if(error||!data) return null;
-    if(data.nextLevel==="aal2"&&data.currentLevel!=="aal2"){
-      const f=await c.auth.mfa.listFactors(); const t=(f.data&&f.data.totp||[]).find(x=>x.status==="verified"); return t||null;
-    }
-    return null;
+    const c=cli();
+    if(!c||!c.auth||!c.auth.mfa) return {error:"ספריית האימות לא זמינה כרגע."};
+    try{
+      const {data,error}=await c.auth.mfa.getAuthenticatorAssuranceLevel();
+      if(error||!data) return {error:(error&&error.message)||"לא ניתן לבדוק את מצב האימות."};
+      if(data.nextLevel==="aal2"&&data.currentLevel!=="aal2"){
+        const f=await c.auth.mfa.listFactors();
+        if(f.error) return {error:f.error.message};
+        const t=(f.data&&f.data.totp||[]).find(x=>x.status==="verified");
+        if(!t) return {error:"אימות דו-שלבי מופעל בחשבון, אבל לא נמצא גורם אימות פעיל."};
+        return {factor:t};
+      }
+      return {};
+    }catch(e){ return {error:String((e&&e.message)||e)}; }
+  }
+  function askError(message){
+    return new Promise(res=>{
+      const c=cli(); gate.style.display="flex";
+      $("mfaSub").textContent="לא ניתן להשלים את בדיקת האימות הדו-שלבי כרגע, ולכן הכניסה חסומה. בדוק חיבור לאינטרנט ונסה שוב.";
+      $("mfaCode").style.display="none"; $("mfaOk").style.display="none"; $("mfaRetry").style.display="block";
+      $("mfaErr").textContent=message||"";
+      const done=act=>{ gate.style.display="none"; res(act); };
+      $("mfaRetry").onclick=()=>done("retry");
+      $("mfaOut").onclick=async()=>{ try{ await c.auth.signOut({scope:"local"}); }catch(e){} done("out"); };
+    });
   }
   function ask(factor){
     return new Promise(res=>{
-      const c=cli(); gate.style.display="flex"; $("mfaCode").value=""; $("mfaErr").textContent=""; setTimeout(()=>$("mfaCode").focus(),100);
+      const c=cli(); gate.style.display="flex";
+      $("mfaSub").textContent="הקלד את הקוד בן 6 הספרות מאפליקציית האימות";
+      $("mfaCode").style.display=""; $("mfaOk").style.display=""; $("mfaRetry").style.display="none";
+      $("mfaCode").value=""; $("mfaErr").textContent=""; setTimeout(()=>$("mfaCode").focus(),100);
       const done=ok=>{ gate.style.display="none"; res(ok); };
       const go=async()=>{
         const code=$("mfaCode").value.trim(); if(!/^\d{6}$/.test(code)){ $("mfaErr").textContent="הקוד הוא 6 ספרות"; return; }
@@ -15763,7 +14786,13 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   // gate every sign-in / session restore
   const orig=window.onCloudSignedIn;
   window.onCloudSignedIn=async function(user){
-    try{ const f=await needs(); if(f){ const ok=await ask(f); if(!ok) return; } }catch(e){ console.warn("mfa",e); }
+    for(;;){
+      let r;
+      try{ r=await needs(); }catch(e){ r={error:String((e&&e.message)||e)}; }
+      if(r&&r.factor){ const ok=await ask(r.factor); if(!ok) return; break; }
+      if(r&&r.error){ const act=await askError(r.error); if(act!=="retry") return; continue; }
+      break;
+    }
     return orig.apply(this,arguments);
   };
   try{ onCloudSignedIn=window.onCloudSignedIn; }catch(e){}
