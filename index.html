@@ -2615,6 +2615,26 @@ completion is excluded from all analytical totals, preventing double-counting.
 <style id="qaRecStyle">.qrec{font-size:13px;margin-inline-start:4px;opacity:.9}</style>
 </head>
 <body>
+<style id="blCss">
+html.bl-locked body>*:not(#blLock):not(#blCover){visibility:hidden!important}
+#blLock,#blCover{position:fixed;inset:0;z-index:2147483000;display:none;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(160deg,#272b3d,#3b3366);color:#fff;font-family:inherit;direction:rtl;text-align:center;padding:24px;box-sizing:border-box}
+html.bl-locked #blLock{display:flex}
+html.bl-cover:not(.bl-locked) #blCover{display:flex}
+#blLock .bl-ic,#blCover .bl-ic{font-size:44px;margin-bottom:6px}
+#blLock h2{margin:4px 0 2px;font-size:22px;color:#fff}#blLock .bl-sub{opacity:.8;font-size:14px;margin-bottom:18px;min-height:20px}
+#blDots{display:flex;gap:12px;margin-bottom:18px;min-height:18px}#blDots i{width:14px;height:14px;border-radius:50%;border:2px solid #fff;opacity:.9}#blDots i.on{background:#fff}
+#blPad{display:grid;grid-template-columns:repeat(3,76px);gap:12px;direction:ltr}
+#blPad button{height:64px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:26px;font-weight:700}
+#blPad button:active{background:rgba(255,255,255,.34)}
+#blPad .bl-ghost{background:transparent;font-size:15px}
+#blMsg{color:#ffb4b4;min-height:22px;margin-top:14px;font-weight:700;font-size:14px}
+#blLock .bl-link{background:none;border:0;color:#cfd3ff;text-decoration:underline;margin-top:10px;font-size:14px}
+#blForgot{display:none;width:min(320px,100%);margin-top:10px}#blForgot input{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:0;margin-bottom:8px;font-size:16px}
+#blForgot button{width:100%;padding:12px;border-radius:12px;border:0;font-weight:800;background:#fff;color:#2c2f48}
+</style>
+<script>try{if(localStorage.getItem("budgetLockV1")){document.documentElement.classList.add("bl-locked")}}catch(e){}</script>
+<div id="blLock" dir="rtl"><div class="bl-ic">🔒</div><h2>מנהל התקציב שלי</h2><div class="bl-sub" id="blSub">הקש קוד לפתיחה</div><div id="blDots"></div><div id="blPad"></div><div id="blMsg"></div><button class="bl-link" id="blBio" style="display:none">🖐️ פתח בטביעת אצבע / פנים</button><button class="bl-link" id="blForgotBtn">שכחתי את הקוד</button><div id="blForgot"><input type="password" id="blPw" placeholder="סיסמת החשבון (אימייל)" autocomplete="current-password"><button id="blPwOk">אפס נעילה</button></div></div>
+<div id="blCover" dir="rtl"><div class="bl-ic">💰</div><h2 style="color:#fff">מנהל התקציב שלי</h2></div>
 <header><div class="wrap"><h1>מנהל התקציב שלי</h1><div class="sub">V4.2 · ממוקד</div></div></header>
 <div class="wrap">
 <div class="navtabs">
@@ -14950,6 +14970,132 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",()=>setTimeout(boot,400));
   else setTimeout(boot,400);
+})();
+</script>
+
+<script>
+/* ===== נעילת אפליקציה (קוד + ביומטרי) ===== local to this device; never synced */
+(function(){
+  const KEY="budgetLockV1", $=id=>document.getElementById(id), root=document.documentElement;
+  const te=new TextEncoder();
+  const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  function cfg(){ try{ return JSON.parse(localStorage.getItem(KEY)||"null"); }catch(e){ return null; } }
+  function setCfg(c){ try{ if(c) localStorage.setItem(KEY,JSON.stringify(c)); else localStorage.removeItem(KEY); }catch(e){} }
+  async function hashPin(pin,salt){
+    const k=await crypto.subtle.importKey("raw",te.encode(pin),"PBKDF2",false,["deriveBits"]);
+    return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:unb64(salt),iterations:150000,hash:"SHA-256"},k,256));
+  }
+  let buf="";
+  function dots(){ const d=$("blDots"); if(!d) return; const n=Math.max(4,buf.length); d.innerHTML=Array.from({length:n},(_,i)=>'<i class="'+(i<buf.length?"on":"")+'"></i>').join(""); }
+  function buildPad(){
+    const p=$("blPad"); if(!p||p.dataset.b) return; p.dataset.b="1";
+    const keys=["1","2","3","4","5","6","7","8","9","⌫","0","✓"];
+    p.innerHTML=keys.map(k=>'<button type="button" data-k="'+k+'" class="'+(k==="⌫"||k==="✓"?"bl-ghost":"")+'">'+k+'</button>').join("");
+    p.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; const k=b.dataset.k;
+      if(k==="⌫") buf=buf.slice(0,-1); else if(k==="✓") return submit(); else if(buf.length<8) buf+=k;
+      dots(); if(k!=="⌫"&&k!=="✓"&&buf.length>=4) clearTimeout(buildPad.t), buildPad.t=setTimeout(submit,350); });
+  }
+  function msg(t){ const m=$("blMsg"); if(m) m.textContent=t||""; }
+  async function submit(){
+    const c=cfg(); if(!c||!buf) return;
+    const now=Date.now(); if(c.until&&now<c.until){ msg("נסה שוב בעוד "+Math.ceil((c.until-now)/1000)+" שניות"); buf=""; dots(); return; }
+    const h=await hashPin(buf,c.salt); buf=""; dots();
+    if(h===c.hash){ c.fails=0; c.until=0; setCfg(c); unlock(); return; }
+    c.fails=(c.fails||0)+1; if(c.fails>=5){ c.until=now+Math.min(900,30*Math.pow(2,c.fails-5))*1000; }
+    setCfg(c); msg(c.fails>=5?"יותר מדי ניסיונות. נסה שוב בעוד "+Math.ceil((c.until-now)/1000)+" שניות":"קוד שגוי");
+    try{ navigator.vibrate&&navigator.vibrate(120); }catch(e){}
+  }
+  function unlock(){ buf=""; dots(); msg(""); root.classList.remove("bl-locked","bl-cover"); if($("blForgot")) $("blForgot").style.display="none"; }
+  function lock(){ const c=cfg(); if(!c) return; root.classList.remove("bl-cover"); root.classList.add("bl-locked"); buf=""; buildPad(); dots(); msg(""); showBio(true); }
+  async function bioUnlock(){
+    const c=cfg(); if(!c||!c.bio) return;
+    try{
+      const a=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),allowCredentials:[{type:"public-key",id:unb64(c.bio)}],userVerification:"required",timeout:60000}});
+      if(a) unlock();
+    }catch(e){ /* cancelled: PIN stays available */ }
+  }
+  function showBio(auto){ const c=cfg(), b=$("blBio"); if(!b) return; b.style.display=(c&&c.bio)?"block":"none"; b.onclick=bioUnlock; if(auto&&c&&c.bio) setTimeout(bioUnlock,250); }
+  // forgot code -> only the account password can reset it
+  function wireForgot(){
+    const f=$("blForgotBtn"); if(!f||f.dataset.w) return; f.dataset.w="1";
+    f.onclick=()=>{ const b=$("blForgot"); b.style.display=b.style.display==="block"?"none":"block"; };
+    $("blPwOk").onclick=async()=>{
+      const c=cfg(), pw=$("blPw").value; msg("");
+      if(!pw){ msg("הקלד את סיסמת החשבון"); return; }
+      try{
+        const email=(c&&c.email)||(window.cloudUserObj&&cloudUserObj.email)||"";
+        if(!email||typeof supabaseClient==="undefined"||!supabaseClient){ msg("לא ניתן לאמת כרגע — בדוק חיבור לאינטרנט"); return; }
+        const r=await supabaseClient.auth.signInWithPassword({email,password:pw});
+        if(r.error){ msg("הסיסמה שגויה"); return; }
+        setCfg(null); $("blPw").value=""; unlock(); try{ flashLock("הנעילה אופסה. אפשר להגדיר קוד חדש בהגדרות"); }catch(e){}
+      }catch(e){ msg("האיפוס נכשל"); }
+    };
+  }
+  function flashLock(m){ try{ budgetFlash(m); }catch(e){} }
+  // privacy cover for the recent-apps thumbnail + auto lock after N minutes in background
+  let hiddenAt=0;
+  function onHide(){ if(!cfg()) return; hiddenAt=Date.now(); root.classList.add("bl-cover"); }
+  function onShow(){
+    const c=cfg(); if(!c) return;
+    if(hiddenAt&&Date.now()-hiddenAt>=(c.mins||0)*60000) lock(); else root.classList.remove("bl-cover");
+    hiddenAt=0;
+  }
+  document.addEventListener("visibilitychange",()=>{ document.hidden?onHide():onShow(); });
+  window.addEventListener("pagehide",onHide);
+  window.addEventListener("pageshow",()=>{ if(!document.hidden) onShow(); });
+
+  // ---------- settings card ----------
+  async function setPin(){
+    const a=$("blNew1").value.trim(), b=$("blNew2").value.trim(), e=$("blSetErr");
+    if(!/^\d{4,8}$/.test(a)){ e.textContent="הקוד חייב להיות 4–8 ספרות"; return; }
+    if(a!==b){ e.textContent="שני הקודים אינם זהים"; return; }
+    const salt=b64(crypto.getRandomValues(new Uint8Array(16))), old=cfg()||{};
+    setCfg({v:1,salt,hash:await hashPin(a,salt),mins:old.mins==null?1:old.mins,bio:old.bio||null,email:(window.cloudUserObj&&cloudUserObj.email)||old.email||"",fails:0,until:0});
+    $("blNew1").value=$("blNew2").value=""; e.textContent=""; renderCard(); try{ flashLock("קוד הנעילה נשמר"); }catch(x){}
+  }
+  async function enableBio(){
+    const e=$("blSetErr");
+    try{
+      if(!window.PublicKeyCredential||!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())){ e.textContent="המכשיר או הדפדפן לא תומכים בביומטרי"; return; }
+      const cr=await navigator.credentials.create({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rp:{name:"מנהל התקציב שלי"},user:{id:crypto.getRandomValues(new Uint8Array(16)),name:"budget",displayName:"מנהל התקציב"},
+        pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],authenticatorSelection:{authenticatorAttachment:"platform",userVerification:"required",residentKey:"discouraged"},timeout:60000}});
+      const c=cfg(); c.bio=b64(cr.rawId); setCfg(c); e.textContent=""; renderCard(); try{ flashLock("טביעת אצבע / פנים הופעלו"); }catch(x){}
+    }catch(x){ e.textContent="ההפעלה בוטלה או נכשלה"; }
+  }
+  function renderCard(){
+    const box=$("blCardBody"); if(!box) return; const c=cfg();
+    if(!c){
+      box.innerHTML='<div class="muted tiny">הגנה על האפליקציה בקוד (ובטביעת אצבע/פנים). הקוד נשמר רק במכשיר הזה.</div>'
+        +'<input type="password" inputmode="numeric" id="blNew1" placeholder="קוד חדש (4–8 ספרות)" style="margin-top:8px"><input type="password" inputmode="numeric" id="blNew2" placeholder="חזור על הקוד" style="margin-top:6px">'
+        +'<div class="muted tiny" id="blSetErr" style="color:#c0392b;min-height:18px"></div><button id="blSetBtn" style="margin-top:4px">הפעל נעילה</button>';
+      $("blSetBtn").onclick=setPin; return;
+    }
+    box.innerHTML='<div class="muted tiny">✓ הנעילה פעילה במכשיר הזה'+(c.bio?" · טביעת אצבע/פנים פעילה":"")+'</div>'
+      +'<label class="muted tiny" style="display:block;margin-top:8px">נעילה אוטומטית אחרי חזרה לאפליקציה:</label><select id="blMins" style="margin-top:4px"><option value="0">מיד</option><option value="1">אחרי דקה</option><option value="5">אחרי 5 דקות</option><option value="15">אחרי 15 דקות</option></select>'
+      +'<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="secondary" id="blLockNow">נעל עכשיו</button>'+(c.bio?'<button class="secondary" id="blBioOff">בטל ביומטרי</button>':'<button class="secondary" id="blBioOn">הפעל טביעת אצבע / פנים</button>')+'<button class="secondary" id="blChg">שנה קוד</button><button class="danger" id="blOff">כבה נעילה</button></div>'
+      +'<div id="blChgBox" style="display:none;margin-top:8px"><input type="password" inputmode="numeric" id="blNew1" placeholder="קוד חדש (4–8 ספרות)"><input type="password" inputmode="numeric" id="blNew2" placeholder="חזור על הקוד" style="margin-top:6px"><button id="blSetBtn" style="margin-top:6px">שמור קוד חדש</button></div>'
+      +'<div class="muted tiny" id="blSetErr" style="color:#c0392b;min-height:18px;margin-top:4px"></div>';
+    $("blMins").value=String(c.mins==null?1:c.mins);
+    $("blMins").onchange=()=>{ const x=cfg(); x.mins=Number($("blMins").value); setCfg(x); };
+    $("blLockNow").onclick=lock;
+    if($("blBioOn")) $("blBioOn").onclick=enableBio;
+    if($("blBioOff")) $("blBioOff").onclick=()=>{ const x=cfg(); x.bio=null; setCfg(x); renderCard(); };
+    $("blChg").onclick=()=>{ $("blChgBox").style.display="block"; };
+    $("blSetBtn").onclick=setPin;
+    $("blOff").onclick=async()=>{
+      const p=prompt("להשבתת הנעילה הקלד את הקוד הנוכחי:"); if(p==null) return;
+      if(await hashPin(p.trim(),c.salt)===c.hash){ setCfg(null); renderCard(); try{ flashLock("הנעילה כבויה"); }catch(x){} } else $("blSetErr").textContent="קוד שגוי";
+    };
+  }
+  function addCard(){
+    const page=$("settingsPage"); if(!page||$("blCard")) return;
+    const card=document.createElement("div"); card.className="card"; card.id="blCard";
+    card.innerHTML='<b>🔒 נעילת אפליקציה</b><div id="blCardBody" style="margin-top:8px"></div>';
+    page.insertBefore(card,page.firstChild); renderCard();
+  }
+  function init(){ buildPad(); dots(); wireForgot(); if(cfg()&&root.classList.contains("bl-locked")){ showBio(true); } addCard(); }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",init); else init();
+  window.budgetLockNow=lock;
 })();
 </script>
 </body></html>
