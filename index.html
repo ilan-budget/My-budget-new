@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>מנהל התקציב שלי – V4.3.2</title>
+<title>מנהל התקציב שלי – V4.4</title>
 <script>
 /* ===== Stage 1 hardening helpers (V4.3): escaping, incoming-state validation, Supabase URL validation ===== */
 window.escH=function(v){return String(v??"").replace(/[&<>"']/g,function(ch){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})};
@@ -1830,7 +1830,7 @@ body{
 <style>html.qa-direct,html.qa-direct body{background:#5b4b8a!important}html.qa-direct body>*:not(.qa-keep){visibility:hidden!important}html.qa-direct #qaBack{background:#5b4b8a!important}</style>
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#5b4b8a">
-<meta name="app-version" content="V4.3.2">
+<meta name="app-version" content="V4.4">
 <meta name="build-stage" content="perf-boot-v1">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3488,7 +3488,7 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
   <div><b>🖨️ ייצוא סיכום חודש ל־PDF</b><div class="muted tiny">סיכום החודש הנבחר — הכנסות, הוצאות, תקציב מול בפועל וחריגות</div></div>
   <button type="button" class="secondary" onclick="exportMonthlyPdf()">ייצוא PDF</button>
  </div>
- <div class="card"><b>גיבוי ושחזור</b><div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="secondary" onclick="exportBackup()">גיבוי המערכת</button><button class="secondary" onclick="shareBackupToDrive()">📤 שתף בדרייב</button><label class="filebtn secondary">שחזור גיבוי<input id="backupFile" type="file" accept=".json,application/json"></label></div></div>
+ <div class="card"><b>גיבוי ושחזור</b><div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="secondary" onclick="exportBackup()">גיבוי המערכת</button><button class="secondary" onclick="exportEncryptedBackup()">🔐 גיבוי מוצפן בסיסמה</button><button class="secondary" onclick="shareBackupToDrive()">📤 שתף בדרייב</button><label class="filebtn secondary">שחזור גיבוי<input id="backupFile" type="file" accept=".json,application/json"></label></div><div class="muted tiny" style="margin-top:8px">גיבוי רגיל הוא קובץ גלוי עם כל הנתונים. גיבוי מוצפן מוגן בסיסמה — בלי הסיסמה אי אפשר לשחזר אותו. שחזור מכל סוג שומר קודם גיבוי של המצב הנוכחי.</div></div>
  <div class="card">
   <b>יעדים חודשיים</b>
   <div class="budget-goal-row">
@@ -7769,10 +7769,136 @@ function addBudgetCategory(){
  state.settings.budgets[c]=Number(amt)||0;
  save();render();
 }
-function exportBackup(){let b=new Blob([JSON.stringify(state,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="budget-v4-backup.json";a.click();URL.revokeObjectURL(a.href)}
-async function shareBackupToDrive(){
+
+/* ===== Stage 2: safe backup / restore =====
+   Plain exports warn first; encrypted exports use AES-GCM-256 with a
+   PBKDF2-SHA256 key. Restore always confirms with a summary and snapshots
+   the current state (local auto-backups + cloud history) before applying. */
+const ENC_BACKUP_FORMAT="my-budget-encrypted-backup";
+const ENC_BACKUP_ITERATIONS=600000;
+function cleanStateForBackup(src){
+  const copy=JSON.parse(JSON.stringify(src||state));
+  // The kupa secret lives in localStorage only (stage 1); scrub defensively
+  // so it can never enter a backup file, even from a pre-migration state.
+  try{ if(copy.settings) delete copy.settings.kupaLink; }catch(e){}
+  (copy.autoBackups||[]).forEach(snap=>{ try{ if(snap&&snap.state&&snap.state.settings) delete snap.state.settings.kupaLink; }catch(e){} });
+  return copy;
+}
+function confirmPlainExport(){
+  return confirm("שים לב: קובץ הגיבוי הזה גלוי — כל מי שיפתח אותו יראה את כל הנתונים הפיננסיים שלך (תנועות, קרנות, הגדרות).\n\nשמור אותו רק במקום בטוח. אם אתה משתף אותו לדרייב או למקום אחר, עדיף להשתמש ב\"גיבוי מוצפן בסיסמה\".\n\nלהמשיך בייצוא הגיבוי הגלוי?");
+}
+function askBackupPassword(opts){
+  opts=opts||{};
+  return new Promise(resolve=>{
+    const old=document.getElementById("bkPwOverlay"); if(old) old.remove();
+    const ov=document.createElement("div"); ov.id="bkPwOverlay";
+    ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100001;display:flex;align-items:flex-end;justify-content:center";
+    ov.innerHTML='<div dir="rtl" style="background:#fff;width:min(520px,100%);border-radius:18px 18px 0 0;padding:18px">'
+      +'<b style="font-size:17px"></b>'
+      +'<div class="muted tiny" style="margin:8px 0 12px;line-height:1.6"></div>'
+      +'<label style="display:block;margin-bottom:10px">סיסמה<input id="bkPw1" type="password" autocomplete="new-password" style="width:100%;margin-top:4px;padding:10px;border:1px solid #d8dce6;border-radius:10px"></label>'
+      +(opts.twice?'<label style="display:block;margin-bottom:10px">סיסמה שוב, לאישור<input id="bkPw2" type="password" autocomplete="new-password" style="width:100%;margin-top:4px;padding:10px;border:1px solid #d8dce6;border-radius:10px"></label>':"")
+      +'<div id="bkPwErr" style="color:#c62828;font-size:13px;min-height:18px;margin-bottom:8px"></div>'
+      +'<div class="row" style="gap:8px"><button type="button" id="bkPwOk" style="flex:1"></button><button type="button" class="secondary" id="bkPwCancel" style="flex:1">ביטול</button></div></div>';
+    ov.querySelector("b").textContent=opts.title||"סיסמת גיבוי";
+    ov.querySelector(".muted").textContent=opts.text||"";
+    ov.querySelector("#bkPwOk").textContent=opts.okLabel||"אישור";
+    document.body.appendChild(ov);
+    const done=v=>{ ov.remove(); resolve(v); };
+    ov.querySelector("#bkPwCancel").onclick=()=>done(null);
+    ov.addEventListener("click",e=>{ if(e.target===ov) done(null); });
+    ov.querySelector("#bkPwOk").onclick=()=>{
+      const p1=ov.querySelector("#bkPw1").value;
+      const err=ov.querySelector("#bkPwErr");
+      if(opts.twice&&p1.length<8){ err.textContent="הסיסמה צריכה להיות באורך 8 תווים לפחות."; return; }
+      if(!p1){ err.textContent="יש להזין סיסמה."; return; }
+      if(opts.twice&&p1!==ov.querySelector("#bkPw2").value){ err.textContent="הסיסמאות אינן זהות. נסה שוב."; return; }
+      done(p1);
+    };
+    setTimeout(()=>{ const i=ov.querySelector("#bkPw1"); if(i) i.focus(); },50);
+  });
+}
+function bkB64(bytes){ let bin=""; const chunk=0x8000; for(let i=0;i<bytes.length;i+=chunk) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+chunk)); return btoa(bin); }
+function bkUnb64(str){ const bin=atob(String(str||"")); const out=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out; }
+async function bkDeriveKey(password,salt,iterations){
+  const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:salt,iterations:iterations},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+async function encryptBackupEnvelope(stateObj,password){
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await bkDeriveKey(password,salt,ENC_BACKUP_ITERATIONS);
+  const plain=new TextEncoder().encode(JSON.stringify({exportedAt:new Date().toISOString(),state:stateObj}));
+  const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:iv},key,plain));
+  return {format:ENC_BACKUP_FORMAT,version:1,createdAt:new Date().toISOString(),kdf:"PBKDF2-SHA256",iterations:ENC_BACKUP_ITERATIONS,cipher:"AES-GCM-256",salt:bkB64(salt),iv:bkB64(iv),data:bkB64(cipher)};
+}
+function isEncryptedBackupEnvelope(obj){
+  return !!(obj&&typeof obj==="object"&&obj.format===ENC_BACKUP_FORMAT&&typeof obj.data==="string"&&typeof obj.salt==="string"&&typeof obj.iv==="string");
+}
+async function decryptBackupEnvelope(env,password){
+  const iterations=Number(env.iterations);
+  if(!Number.isFinite(iterations)||iterations<100000||iterations>5000000) throw new Error("פורמט גיבוי לא תקין");
+  const key=await bkDeriveKey(password,bkUnb64(env.salt),iterations);
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:bkUnb64(env.iv)},key,bkUnb64(env.data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+async function exportEncryptedBackup(){
   try{
-    const blob=new Blob([JSON.stringify(state,null,2)],{type:"text/plain"});
+    if(!window.crypto||!crypto.subtle){ alert("הדפדפן הזה לא תומך בהצפנה. נסה דפדפן מעודכן."); return; }
+    const pw=await askBackupPassword({title:"🔐 גיבוי מוצפן בסיסמה",twice:true,okLabel:"יצירת גיבוי מוצפן",
+      text:"הקובץ יוצפן בסיסמה שתבחר (8 תווים לפחות). שמור את הסיסמה במקום בטוח: אם תאבד אותה, אי אפשר יהיה לשחזר את הגיבוי — גם לא אנחנו."});
+    if(!pw) return;
+    const clean=cleanStateForBackup(state); delete clean.autoBackups;
+    const env=await encryptBackupEnvelope(clean,pw);
+    const blob=new Blob([JSON.stringify(env,null,2)],{type:"application/json"});
+    const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+    a.download="budget-backup-encrypted-"+new Date().toISOString().slice(0,10)+".json";
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    try{ localStorage.setItem("budgetLastExport",String(Date.now())); }catch(e){}
+    budgetFlash("הגיבוי המוצפן נוצר ✓ שמור אותו ואת הסיסמה במקום בטוח");
+  }catch(e){ alert("יצירת הגיבוי המוצפן נכשלה: "+e.message); }
+}
+function backupSummaryText(restored,meta){
+  meta=meta||{};
+  const n=a=>Array.isArray(a)?a.length:0;
+  const tx=n(restored.manual)+n(restored.spendee)+n(restored.imported);
+  let when="";
+  const d=meta.date?new Date(meta.date):null;
+  if(d&&!isNaN(d)) when="מתאריך "+d.toLocaleString("he-IL",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})+"\n";
+  return when+"בגיבוי יש: "+tx+" תנועות · "+n(restored.recurring)+" הוצאות קבועות · "+n(restored.funds)+" קרנות · "+n(restored.expectedExpenses)+" הוצאות צפויות.";
+}
+async function snapshotBeforeRestore(){
+  try{ if(typeof window.autoBackupBeforeImport==="function") window.autoBackupBeforeImport("לפני שחזור"); }catch(e){}
+  try{ if(typeof histSnapshot==="function") await histSnapshot("before-restore"); }catch(e){}
+}
+async function applyRestoredBackup(restored,meta){
+  const ok=confirm("לשחזר את הגיבוי הזה?\n\n"+backupSummaryText(restored,meta)+"\n\nהשחזור יחליף את כל הנתונים הנוכחיים באפליקציה ובסנכרון. לפני ההחלפה יישמר אוטומטית גיבוי של המצב הנוכחי, כך שאפשר לחזור אחורה.");
+  if(!ok) return false;
+  await snapshotBeforeRestore();
+  const keep=state.autoBackups;
+  restored.settings=restored.settings||{};
+  restored.settings.budgets={...DEFAULTS.budgets,...(restored.settings.budgets||{})};
+  restored.settings.incomeTarget=Number(restored.settings.incomeTarget??DEFAULTS.incomeTarget);
+  restored.settings.savingTarget=Number(restored.settings.savingTarget??DEFAULTS.savingTarget);
+  restored.settings.safetyBuffer=Number(restored.settings.safetyBuffer??0);
+  restored.settings.lagRules=restored.settings.lagRules||JSON.parse(JSON.stringify(DEFAULTS.lagRules));
+  restored.imported=Array.isArray(restored.imported)?restored.imported:[];
+  restored.manual=Array.isArray(restored.manual)?restored.manual:[];
+  state=restored;
+  if(keep) state.autoBackups=keep;
+  save();init();showPage("budget");
+  alert("הגיבוי שוחזר בהצלחה ✓\n\nהמצב שהיה לפני השחזור נשמר: אפשר לחזור אליו מהגדרות ← גיבוי ושחזור ← שחזור גיבוי אוטומטי אחרון, או מגרסאות שמורות בענן אם אתה מחובר.");
+  return true;
+}
+function exportBackup(skipWarning){
+  if(!skipWarning&&!confirmPlainExport()) return false;
+  let b=new Blob([JSON.stringify(cleanStateForBackup(state),null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="budget-v4-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  return true;
+}
+async function shareBackupToDrive(){
+  if(!confirmPlainExport()) return;
+  try{
+    const blob=new Blob([JSON.stringify(cleanStateForBackup(state),null,2)],{type:"text/plain"});
     const fname="budget-v4-backup-"+new Date().toISOString().slice(0,10)+".json";
     const file=new File([blob],fname,{type:"text/plain"});
     if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
@@ -7785,7 +7911,7 @@ async function shareBackupToDrive(){
   }
   // Fallback when Web Share (with files) isn't supported: download, then the user
   // can upload the file to Drive themselves from their downloads/share sheet.
-  exportBackup();
+  exportBackup(true);
   alert("שיתוף ישיר לא נתמך בדפדפן הזה — הקובץ הורד. אפשר להעלות אותו ל-Drive משם.");
 }
 
@@ -8615,20 +8741,33 @@ setInterval(kibRefreshStatus,3000); setTimeout(kibRefreshStatus,1500);
 /* shortcut: open the quick-add sheet as soon as it exists (before the main screen is rendered) */
 try{ if(document.documentElement.classList.contains("qa-direct")){ var __fb=document.getElementById("qaFab"); if(__fb&&typeof __fb.onclick==="function"){ __fb.onclick(); window.__qaDirectOpened=true; } } }catch(e){ console.warn("qa direct",e); }
 
-$("backupFile").onchange=e=>{let f=e.target.files[0];if(!f)return;let r=new FileReader();r.onload=()=>{try{
- let restored=JSON.parse(r.result);
- if(restored && restored.state && !restored.settings) restored=restored.state;
- restored=sanitizeBudgetState(restored);
- restored.settings=restored.settings||{};
- restored.settings.budgets={...DEFAULTS.budgets,...(restored.settings.budgets||{})};
- restored.settings.incomeTarget=Number(restored.settings.incomeTarget??DEFAULTS.incomeTarget);
- restored.settings.savingTarget=Number(restored.settings.savingTarget??DEFAULTS.savingTarget);
- restored.settings.safetyBuffer=Number(restored.settings.safetyBuffer??0);
- restored.settings.lagRules=restored.settings.lagRules||JSON.parse(JSON.stringify(DEFAULTS.lagRules));
- restored.imported=Array.isArray(restored.imported)?restored.imported:[];
- restored.manual=Array.isArray(restored.manual)?restored.manual:[];
- state=restored;save();init();showPage("budget");alert("הגיבוי שוחזר בהצלחה");
- }catch(err){alert("לא ניתן לשחזר את הגיבוי: "+err.message)}};r.readAsText(f)}
+$("backupFile").onchange=e=>{
+  const f=e.target.files[0]; e.target.value="";
+  if(!f) return;
+  const r=new FileReader();
+  r.onload=async()=>{
+    try{
+      let parsed=JSON.parse(r.result);
+      let meta={date:f.lastModified?new Date(f.lastModified).toISOString():null};
+      if(isEncryptedBackupEnvelope(parsed)){
+        const pw=await askBackupPassword({title:"🔐 שחזור גיבוי מוצפן",okLabel:"פענוח ושחזור",
+          text:"הקובץ הזה מוצפן בסיסמה. הזן את הסיסמה שבחרת כשיצרת את הגיבוי."});
+        if(!pw) return;
+        let inner;
+        try{ inner=await decryptBackupEnvelope(parsed,pw); }
+        catch(_){ alert("לא ניתן לפענח את הגיבוי: הסיסמה שגויה או שהקובץ פגום. הנתונים הנוכחיים לא שונו."); return; }
+        meta={date:(inner&&inner.exportedAt)||parsed.createdAt||meta.date};
+        parsed=(inner&&inner.state&&!inner.settings)?inner.state:inner;
+      }else if(parsed&&parsed.state&&!parsed.settings){
+        meta={date:parsed.exportedAt||parsed.when||meta.date};
+        parsed=parsed.state;
+      }
+      const restored=sanitizeBudgetState(parsed);
+      await applyRestoredBackup(restored,meta);
+    }catch(err){ alert("לא ניתן לשחזר את הגיבוי: "+err.message+"\nהנתונים הנוכחיים לא שונו."); }
+  };
+  r.readAsText(f);
+};
 $("month").onchange=render;
 $("annualYear").onchange=function(){
   // Keep the month-mode year selector in sync so there's only one "which year" the
@@ -14712,12 +14851,40 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   }
 
   // ---------- inbox ----------
+  // Stage 2: the raw SMS text is only needed until a row is decided.
+  // Clear it on approve/dismiss, and sweep old rows once per session.
+  // If the column turns out to be NOT NULL the update fails; retry without
+  // raw so the approval flow itself never breaks.
+  async function updateCardRow(id,patch){
+    let r=await supabaseClient.from("card_inbox").update(patch).eq("id",id);
+    if(r&&r.error&&"raw" in patch){
+      const p2={...patch}; delete p2.raw;
+      r=await supabaseClient.from("card_inbox").update(p2).eq("id",id);
+    }
+    return r;
+  }
+  let _rawSweepDone=false;
+  async function sweepOldRaw(){
+    if(_rawSweepDone||!ready()) return;
+    _rawSweepDone=true;
+    try{
+      const cutoff=new Date(Date.now()-30*864e5).toISOString().slice(0,10);
+      // decided rows: raw is never needed again
+      await supabaseClient.from("card_inbox").update({raw:null})
+        .eq("user_id",cloudUserObj.id).neq("status","pending").not("raw","is",null);
+      // pending rows older than 30 days: parsed fields are enough, except
+      // kind="other" where the raw text is the only information shown.
+      await supabaseClient.from("card_inbox").update({raw:null})
+        .eq("user_id",cloudUserObj.id).eq("status","pending").lt("tx_date",cutoff)
+        .neq("kind","other").not("raw","is",null);
+    }catch(e){ console.warn("card raw sweep",e); }
+  }
   async function poll(announce){
     if(busy||!ready()) return;
     busy=true;
     try{
       const {data,error}=await supabaseClient.from("card_inbox").select("id,sms_key,kind,card,tx_date,amount,currency,merchant,raw,issuer").eq("user_id",cloudUserObj.id).eq("status","pending").order("tx_date").order("id");
-      if(!error) pending=data||[]; else pending=[];
+      if(!error){ pending=data||[]; sweepOldRaw(); } else pending=[];
     }catch(e){} finally{ busy=false; pill(); }
     if(announce && pending.length>lastCount) flash("💳 עסקה חדשה מכרטיס אשראי לאישור");
     lastCount=pending.length;
@@ -14779,7 +14946,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   async function ignoreOne(i){
     const r=pending[i]; if(!r) return;
     try{
-      await supabaseClient.from("card_inbox").update({status:"dismissed",decided_at:new Date().toISOString()}).eq("id",r.id);
+      await updateCardRow(r.id,{status:"dismissed",decided_at:new Date().toISOString(),raw:null});
       pending.splice(i,1);
       if(pending.length) openReview(); else closeReview();
     }catch(e){ g("cdErr").textContent="משהו נכשל. נסה שוב."; }
@@ -14849,7 +15016,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       });
       save(); try{ render(); }catch(e){}
       const now=new Date().toISOString();
-      for(const d of decided) await supabaseClient.from("card_inbox").update({status:d.status,decided_at:now}).eq("id",d.r.id);
+      for(const d of decided) await updateCardRow(d.r.id,{status:d.status,decided_at:now,raw:null});
       pending=pending.filter(r=>!chosen.some(x=>x.r===r));
       flash((nNew?nNew+(nNew===1?" עסקה נוספה":" עסקאות נוספו"):"")+(nNew&&nPlan?" · ":"")+(nPlan?nPlan+(nPlan===1?" סומנה כמתוכננת":" סומנו כמתוכננות"):""));
       if(pending.length) openReview(); else closeReview();
