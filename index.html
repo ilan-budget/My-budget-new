@@ -15237,4 +15237,92 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   setInterval(tick,2500); setTimeout(tick,1200);
 })();
 </script>
+
+<script>
+/* ===== אימות דו-שלבי (TOTP) ===== */
+(function(){
+  const $=id=>document.getElementById(id);
+  const cli=()=>(typeof supabaseClient!=="undefined"?supabaseClient:null);
+  const flash=m=>{ try{ budgetFlash(m); }catch(e){ alert(m); } };
+  const css=document.createElement("style");
+  css.textContent="#mfaGate{position:fixed;inset:0;z-index:2147482000;background:linear-gradient(160deg,#272b3d,#3b3366);color:#fff;display:none;align-items:center;justify-content:center;direction:rtl;padding:20px;box-sizing:border-box;text-align:center}#mfaGate .b{width:min(340px,100%)}#mfaGate input{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:0;font-size:24px;letter-spacing:8px;text-align:center;direction:ltr;margin:12px 0}#mfaGate button{width:100%;padding:13px;border-radius:12px;border:0;font-weight:800;font-size:16px;background:#fff;color:#2c2f48;margin-top:6px}#mfaGate button.l{background:none;color:#cfd3ff;text-decoration:underline;font-weight:600}#mfaErr{color:#ffb4b4;min-height:20px;font-weight:700}#mfaQr img{width:200px;height:200px;background:#fff;border-radius:12px;padding:6px}";
+  document.head.appendChild(css);
+  const gate=document.createElement("div"); gate.id="mfaGate";
+  gate.innerHTML='<div class="b"><div style="font-size:42px">🛡️</div><h2 style="color:#fff;margin:4px 0">אימות דו-שלבי</h2><div style="opacity:.85;font-size:14px">הקלד את הקוד בן 6 הספרות מאפליקציית האימות</div><input id="mfaCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••"><div id="mfaErr"></div><button id="mfaOk">אימות</button><button class="l" id="mfaOut">התנתק מהענן</button></div>';
+  document.body.appendChild(gate);
+
+  async function needs(){
+    const c=cli(); if(!c||!c.auth.mfa) return null;
+    const {data,error}=await c.auth.mfa.getAuthenticatorAssuranceLevel(); if(error||!data) return null;
+    if(data.nextLevel==="aal2"&&data.currentLevel!=="aal2"){
+      const f=await c.auth.mfa.listFactors(); const t=(f.data&&f.data.totp||[]).find(x=>x.status==="verified"); return t||null;
+    }
+    return null;
+  }
+  function ask(factor){
+    return new Promise(res=>{
+      const c=cli(); gate.style.display="flex"; $("mfaCode").value=""; $("mfaErr").textContent=""; setTimeout(()=>$("mfaCode").focus(),100);
+      const done=ok=>{ gate.style.display="none"; res(ok); };
+      const go=async()=>{
+        const code=$("mfaCode").value.trim(); if(!/^\d{6}$/.test(code)){ $("mfaErr").textContent="הקוד הוא 6 ספרות"; return; }
+        $("mfaErr").textContent="מאמת…";
+        const ch=await c.auth.mfa.challenge({factorId:factor.id}); if(ch.error){ $("mfaErr").textContent="שגיאה: "+ch.error.message; return; }
+        const v=await c.auth.mfa.verify({factorId:factor.id,challengeId:ch.data.id,code});
+        if(v.error){ $("mfaErr").textContent="קוד שגוי, נסה שוב"; $("mfaCode").value=""; return; }
+        done(true);
+      };
+      $("mfaOk").onclick=go; $("mfaCode").oninput=()=>{ if($("mfaCode").value.length===6) go(); };
+      $("mfaOut").onclick=async()=>{ try{ await c.auth.signOut({scope:"local"}); }catch(e){} done(false); };
+    });
+  }
+  // gate every sign-in / session restore
+  const orig=window.onCloudSignedIn;
+  window.onCloudSignedIn=async function(user){
+    try{ const f=await needs(); if(f){ const ok=await ask(f); if(!ok) return; } }catch(e){ console.warn("mfa",e); }
+    return orig.apply(this,arguments);
+  };
+  try{ onCloudSignedIn=window.onCloudSignedIn; }catch(e){}
+
+  // ---------- settings card ----------
+  async function render(){
+    const box=$("mfaBody"); if(!box) return; const c=cli();
+    if(!c||!c.auth.mfa||typeof cloudUserObj==="undefined"||!cloudUserObj){ box.innerHTML='<div class="muted tiny">התחבר לענן כדי להגדיר אימות דו-שלבי.</div>'; return; }
+    const f=await c.auth.mfa.listFactors(); const t=(f.data&&f.data.totp||[]).find(x=>x.status==="verified");
+    if(t){
+      box.innerHTML='<div class="muted tiny">✓ פעיל. בכל התחברות חדשה (אימייל וסיסמה) יידרש קוד מהאפליקציה.</div><button class="danger" id="mfaOff" style="margin-top:8px">כבה אימות דו-שלבי</button><div class="muted tiny" id="mfaMsg" style="min-height:18px;margin-top:4px"></div>';
+      $("mfaOff").onclick=async()=>{
+        const code=prompt("לכיבוי, הקלד קוד נוכחי מאפליקציית האימות:"); if(!code) return;
+        const ch=await c.auth.mfa.challenge({factorId:t.id}); if(ch.error){ $("mfaMsg").textContent=ch.error.message; return; }
+        const v=await c.auth.mfa.verify({factorId:t.id,challengeId:ch.data.id,code:code.trim()}); if(v.error){ $("mfaMsg").textContent="קוד שגוי"; return; }
+        const u=await c.auth.mfa.unenroll({factorId:t.id}); if(u.error){ $("mfaMsg").textContent=u.error.message; return; }
+        flash("האימות הדו-שלבי כובה"); render();
+      };
+      return;
+    }
+    box.innerHTML='<div class="muted tiny">הוספת שכבה שנייה לכניסה לחשבון: קוד חד-פעמי מאפליקציית אימות (Google Authenticator, Microsoft Authenticator או דומה).</div><button id="mfaOn" style="margin-top:8px">הפעל אימות דו-שלבי</button><div class="muted tiny" id="mfaMsg" style="color:#c0392b;min-height:18px;margin-top:4px"></div>';
+    $("mfaOn").onclick=async()=>{
+      // clear stale unverified factors first
+      for(const x of (f.data&&f.data.all||[])) if(x.factor_type==="totp"&&x.status!=="verified"){ try{ await c.auth.mfa.unenroll({factorId:x.id}); }catch(e){} }
+      const en=await c.auth.mfa.enroll({factorType:"totp",friendlyName:"תקציב "+Date.now()});
+      if(en.error){ $("mfaMsg").textContent="לא ניתן להפעיל: "+en.error.message; return; }
+      const d=en.data.totp;
+      box.innerHTML='<div class="muted tiny">1. סרוק את הקוד באפליקציית האימות (או הקלד את המפתח ידנית).</div><div id="mfaQr" style="text-align:center;margin:8px 0"><img alt="QR" src="'+d.qr_code+'"></div><div class="muted tiny" style="word-break:break-all;direction:ltr;text-align:center;user-select:all">'+d.secret+'</div><div class="muted tiny" style="margin-top:8px">2. הקלד את הקוד בן 6 הספרות שמוצג באפליקציה:</div><input id="mfaVer" inputmode="numeric" maxlength="6" placeholder="000000" style="margin-top:4px"><button id="mfaVerBtn" style="margin-top:6px">אמת והפעל</button><div class="muted tiny" id="mfaMsg" style="color:#c0392b;min-height:18px;margin-top:4px"></div>';
+      $("mfaVerBtn").onclick=async()=>{
+        const ch=await c.auth.mfa.challenge({factorId:en.data.id}); if(ch.error){ $("mfaMsg").textContent=ch.error.message; return; }
+        const v=await c.auth.mfa.verify({factorId:en.data.id,challengeId:ch.data.id,code:$("mfaVer").value.trim()});
+        if(v.error){ $("mfaMsg").textContent="קוד שגוי, נסה שוב"; return; }
+        flash("אימות דו-שלבי הופעל"); render();
+      };
+    };
+  }
+  function addCard(){
+    const page=$("settingsPage"); if(!page||$("mfaCard")) return;
+    const card=document.createElement("div"); card.className="card"; card.id="mfaCard";
+    card.innerHTML='<b>🛡️ אימות דו-שלבי לחשבון</b><div id="mfaBody" style="margin-top:8px"></div>';
+    const after=$("blCard"); if(after&&after.nextSibling) page.insertBefore(card,after.nextSibling); else page.insertBefore(card,page.firstChild);
+    render();
+  }
+  setInterval(()=>{ addCard(); if($("settingsPage")&&$("settingsPage").classList.contains("active")&&$("mfaBody")&&!$("mfaBody").dataset.t){ $("mfaBody").dataset.t="1"; render().finally(()=>{ setTimeout(()=>{ const b=$("mfaBody"); if(b) delete b.dataset.t; },15000); }); } },2000);
+})();
+</script>
 </body></html>
