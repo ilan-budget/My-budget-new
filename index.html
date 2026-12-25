@@ -15098,4 +15098,143 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   window.budgetLockNow=lock;
 })();
 </script>
+
+<script>
+/* ===== יתרת עו"ש ===== */
+(function(){
+  const $=id=>document.getElementById(id);
+  const fmt=n=>{ n=Math.round(Number(n)||0); return (n<0?"-":"")+"₪"+Math.abs(n).toLocaleString("he-IL"); };
+  const pad=n=>String(n).padStart(2,"0");
+  const ymd=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+  const today=()=>ymd(new Date());
+  function B(){ state.settings=state.settings||{}; return state.settings.bank||null; }
+  function setB(b){ state.settings=state.settings||{}; state.settings.bank=b; try{ save(); }catch(e){} }
+  const isMax=x=>/מקס/.test(String(x.note||""))&&(x.cardSmsId||/·\s*מקס/.test(String(x.note||"")));
+  function maxChargeDate(d,day){ // purchase date -> billing date (day of the next month)
+    const y=+d.slice(0,4), m=+d.slice(5,7); let ny=y, nm=m+1; if(nm>12){nm=1;ny++}
+    const dim=new Date(ny,nm,0).getDate(); return ny+"-"+pad(nm)+"-"+pad(Math.min(day,dim));
+  }
+  // returns [{eff,amt,tx,max}] bank movements with eff date > anchor
+  function movements(b){
+    const out=[]; const skip=new Set(b.skipCats||[]); const maxDay=b.maxDay||3;
+    (typeof allTx==="function"?allTx():[]).forEach(x=>{
+      const t=String(x.type||"").toLowerCase(); if(t!=="income"&&t!=="expense") return;
+      if(x.bank===false) return;
+      if(b.kibbutz===false&&x.source==="קיבוץ") return;
+      const cat=typeof mapCat==="function"?mapCat(x.category):x.category;
+      if(t==="expense"&&skip.has(cat)) return;
+      const d=String(x.date||"").slice(0,10); if(!d) return;
+      const a=Math.abs(Number(x.amount)||0)*(t==="income"?1:-1);
+      let eff=d, mx=false;
+      if(t==="expense"&&isMax(x)){ eff=maxChargeDate(d,maxDay); mx=true; }
+      if(eff<=b.anchorDate) return;
+      out.push({eff,amt:a,tx:x,max:mx,d});
+    });
+    return out;
+  }
+  function balanceAt(b,asOf,mv){
+    mv=mv||movements(b); let bal=Number(b.anchorBal)||0;
+    mv.forEach(m=>{ if(m.eff<=asOf) bal+=m.amt; }); return bal;
+  }
+  function upcoming(b,from,to){ // expected items not yet in transactions: recurring + expected expenses
+    const items=[]; const ym=to.slice(0,7);
+    (state.recurring||[]).forEach(r=>{
+      if(!r||!r.day||String(r.start)>ym) return; if((r.done||[]).includes(ym)) return;
+      const dim=new Date(+ym.slice(0,4),+ym.slice(5,7),0).getDate();
+      const ds=ym+"-"+pad(Math.min(r.day,dim)); if(ds<=from||ds>to) return;
+      const a=Math.abs(Number(r.amount)||0); items.push({date:ds,amt:r.type==="Income"?a:-a,label:(r.note||r.category||"חוזרת")});
+    });
+    (state.expectedExpenses||[]).forEach(e=>{
+      if(!e||e.paid||e.matchedTxKey) return; const ds=e.dueDate||"";
+      if(!ds||ds<=from||ds>to) return; items.push({date:ds,amt:-Math.abs(Number(e.amount)||0),label:e.name||"צפויה"});
+    });
+    return items;
+  }
+  function compute(){
+    const b=B(); if(!b||!b.anchorDate) return null;
+    const t=today(), mv=movements(b), now=balanceAt(b,t,mv);
+    const d=new Date(), eom=ymd(new Date(d.getFullYear(),d.getMonth()+1,0));
+    const upMax=mv.filter(m=>m.max&&m.eff>t&&m.eff<=eom);
+    const ups=upcoming(b,t,eom);
+    const maxDue=upMax.reduce((s,m)=>s+m.amt,0), upSum=ups.reduce((s,i)=>s+i.amt,0);
+    const nextMaxDates=[...new Set(mv.filter(m=>m.max&&m.eff>t).map(m=>m.eff))].sort();
+    const nextMaxAmt=nextMaxDates.length?mv.filter(m=>m.max&&m.eff===nextMaxDates[0]).reduce((s,m)=>s+m.amt,0):0;
+    return {b,now,eom,forecast:now+maxDue+upSum,maxDue,upSum,ups,nextMaxDate:nextMaxDates[0]||null,nextMaxAmt,
+      recent:mv.filter(m=>m.eff<=t).sort((a,c)=>c.eff.localeCompare(a.eff)).slice(0,8)};
+  }
+  const hid=b=>b&&b.hide;
+  const mask=(b,n)=>hid(b)?"₪••••":fmt(n);
+
+  function renderHome(){
+    const grid=document.querySelector("#budgetPage .home-kpi-grid"); if(!grid) return;
+    let c=$("bankCard");
+    if(!c){ c=document.createElement("div"); c.id="bankCard"; c.setAttribute("role","button"); c.onclick=openSheet;
+      c.style.cssText="margin:10px 0;padding:14px 16px;border-radius:18px;background:linear-gradient(135deg,#1f6f5c,#2f9e83);color:#fff;cursor:pointer;direction:rtl";
+      grid.parentNode.insertBefore(c,grid); }
+    const r=compute();
+    if(!r){ c.innerHTML='<div style="font-weight:800">🏦 יתרת עו"ש</div><div style="opacity:.9;font-size:14px;margin-top:4px">הגדר יתרת פתיחה כדי שהאפליקציה תעקוב אחרי העו"ש ←</div>'; c.style.background="linear-gradient(135deg,#59607a,#7b82a0)"; return; }
+    const low=r.b.low!=null&&r.b.low!==""&&r.forecast<Number(r.b.low);
+    c.style.background=r.now<0||low?"linear-gradient(135deg,#a63d3d,#d0605e)":"linear-gradient(135deg,#1f6f5c,#2f9e83)";
+    c.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:800">🏦 יתרת עו"ש</div><div style="font-size:12px;opacity:.85">נכון להיום</div></div>'
+      +'<div style="font-size:30px;font-weight:900;margin:2px 0">'+mask(r.b,r.now)+'</div>'
+      +'<div style="font-size:13px;opacity:.95">צפי לסוף החודש: <b>'+mask(r.b,r.forecast)+'</b>'+(r.nextMaxDate?' · חיוב מקס '+r.nextMaxDate.slice(8)+'/'+r.nextMaxDate.slice(5,7)+': '+mask(r.b,r.nextMaxAmt):'')+'</div>'
+      +(low?'<div style="margin-top:6px;font-weight:800">⚠️ הצפי מתחת לסף שהגדרת ('+fmt(r.b.low)+')</div>':'');
+  }
+
+  // ---------- sheet ----------
+  function ensureSheet(){
+    if($("bankBack")) return;
+    const st=document.createElement("style");
+    st.textContent="#bankBack{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10050;display:none;align-items:flex-end;justify-content:center}#bankSheet{background:#fff;color:#222;width:min(520px,100%);max-height:90vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px;direction:rtl;box-sizing:border-box}#bankSheet h3{margin:0 0 8px}#bankSheet .bk-row{display:flex;gap:8px;margin:6px 0;align-items:center;flex-wrap:wrap}#bankSheet input,#bankSheet select{padding:10px;border:1px solid #cfd3e0;border-radius:10px;font-size:16px;flex:1;min-width:0;box-sizing:border-box}#bankSheet button{padding:10px 14px;border-radius:12px;border:0;background:#2f9e83;color:#fff;font-weight:800;font-size:15px}#bankSheet button.sec{background:#eceef6;color:#333}#bankSheet .bk-big{font-size:32px;font-weight:900}#bankSheet .bk-li{display:flex;justify-content:space-between;font-size:14px;padding:4px 0;border-bottom:1px solid #eee}#bankSheet .bk-chip{padding:6px 10px;border-radius:14px;background:#eceef6;color:#333;font-size:13px;font-weight:600}#bankSheet .bk-chip.on{background:#e8b4b4}#bankSheet .muted{color:#6b7087;font-size:12px}";
+    document.head.appendChild(st);
+    const d=document.createElement("div"); d.id="bankBack"; d.innerHTML='<div id="bankSheet"></div>';
+    d.addEventListener("click",e=>{ if(e.target===d) d.style.display="none"; }); document.body.appendChild(d);
+  }
+  function openSheet(){ ensureSheet(); $("bankBack").style.display="flex"; renderSheet(); }
+  function cats(){
+    const set=new Set(Object.keys((state.settings&&state.settings.budgets)||{}));
+    (state.manual||[]).forEach(x=>{ if(x.type==="Expense"&&x.category) set.add(typeof mapCat==="function"?mapCat(x.category):x.category); });
+    return [...set].filter(Boolean).slice(0,40);
+  }
+  function renderSheet(){
+    const el=$("bankSheet"), b=B(), r=compute();
+    if(!r){
+      el.innerHTML='<h3>🏦 הגדרת יתרת עו"ש</h3><div class="muted">הכנס את היתרה בחשבון כפי שהיא בבנק עכשיו. מכאן האפליקציה תעדכן אותה לפי כל הכנסה והוצאה שתדווח.</div>'
+       +'<div class="bk-row"><input id="bkBal" type="number" inputmode="decimal" placeholder="יתרה נוכחית בבנק (₪)"></div>'
+       +'<div class="bk-row"><label style="flex:none">יום חיוב מקס בחודש</label><input id="bkMaxDay" type="number" min="1" max="31" value="3"></div>'
+       +'<div class="muted">ישראכרט יורד מיידית (נספר ביום העסקה). מקס נספר ביום החיוב בחודש שאחרי העסקה.</div>'
+       +'<div class="bk-row"><button id="bkStart">התחל מעקב</button><button class="sec" id="bkClose">סגור</button></div>';
+      $("bkStart").onclick=()=>{ const v=parseFloat($("bkBal").value); if(isNaN(v)){ budgetFlash("הכנס יתרה"); return; }
+        setB({anchorDate:today(),anchorBal:v,maxDay:Math.min(31,Math.max(1,parseInt($("bkMaxDay").value)||3)),kibbutz:true,skipCats:[],low:"",hide:false,history:[]}); renderSheet(); renderHome(); };
+      $("bkClose").onclick=()=>$("bankBack").style.display="none"; return;
+    }
+    const li=(a,l)=>'<div class="bk-li"><span>'+l+'</span><b style="color:'+(a<0?"#b3413f":"#1f7a5c")+'">'+mask(b,a)+'</b></div>';
+    el.innerHTML='<div style="display:flex;justify-content:space-between"><h3>🏦 יתרת עו"ש</h3><button class="sec" id="bkEye">'+(b.hide?"👁️ הצג":"🙈 הסתר")+'</button></div>'
+      +'<div class="bk-big">'+mask(b,r.now)+'</div><div class="muted">מחושב מיתרת פתיחה '+fmt(b.anchorBal)+' ב־'+b.anchorDate.split("-").reverse().join("/")+'</div>'
+      +'<div style="margin-top:10px;font-weight:800">צפי עד סוף החודש: '+mask(b,r.forecast)+'</div>'
+      +(r.maxDue?li(r.maxDue,"חיוב מקס צפוי החודש"):"")+(r.upSum?li(r.upSum,"הוצאות/הכנסות קבועות וצפויות שנותרו"):"")
+      +'<div class="bk-row" style="margin-top:12px"><input id="bkActual" type="number" inputmode="decimal" placeholder="יתרה בפועל בבנק"><button id="bkCal">עדכן לפי הבנק</button></div>'
+      +'<div class="muted">אם המספר שונה מהמחושב, ההפרש יירשם והמעקב יתחיל מחדש מהיתרה האמיתית.</div>'
+      +(r.recent.length?'<div style="margin-top:12px;font-weight:800">תנועות אחרונות בחשבון</div>'+r.recent.map(m=>li(m.amt,m.eff.slice(5).split("-").reverse().join("/")+" · "+((m.tx.note||m.tx.category||"")+"").slice(0,26)+(m.max?" (מקס)":""))).join(""):"")
+      +'<div style="margin-top:14px;font-weight:800">הגדרות</div>'
+      +'<div class="bk-row"><label style="flex:none">יום חיוב מקס</label><input id="bkMaxDay" type="number" min="1" max="31" value="'+(b.maxDay||3)+'"><label style="flex:none">סף התראה ₪</label><input id="bkLow" type="number" value="'+(b.low==null?"":b.low)+'"></div>'
+      +'<div class="bk-row"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="bkKib" style="flex:none;width:20px;height:20px" '+(b.kibbutz===false?"":"checked")+'>חיובי קיבוץ יורדים מהעו"ש</label></div>'
+      +'<div class="muted">קטגוריות שלא יורדות מהעו"ש (למשל מזומן) — סמן:</div><div class="bk-row" id="bkCats">'+cats().map(c=>'<span class="bk-chip'+((b.skipCats||[]).includes(c)?" on":"")+'" data-c="'+c.replace(/"/g,"&quot;")+'">'+c+'</span>').join("")+'</div>'
+      +((b.history||[]).length?'<div class="muted" style="margin-top:8px">כיולים אחרונים: '+b.history.slice(-3).reverse().map(h=>h.date.slice(5).split("-").reverse().join("/")+" הפרש "+fmt(h.diff)).join(" · ")+'</div>':'')
+      +'<div class="bk-row" style="margin-top:12px"><button id="bkSave">שמור הגדרות</button><button class="sec" id="bkReset">אפס מעקב</button><button class="sec" id="bkClose">סגור</button></div>';
+    $("bkEye").onclick=()=>{ b.hide=!b.hide; setB(b); renderSheet(); renderHome(); };
+    $("bkClose").onclick=()=>$("bankBack").style.display="none";
+    $("bkCal").onclick=()=>{ const v=parseFloat($("bkActual").value); if(isNaN(v)){ budgetFlash("הכנס יתרה בפועל"); return; }
+      b.history=(b.history||[]).concat([{date:today(),calc:Math.round(r.now*100)/100,actual:v,diff:Math.round((v-r.now)*100)/100}]).slice(-24);
+      b.anchorDate=today(); b.anchorBal=v; setB(b); budgetFlash("היתרה עודכנה"); renderSheet(); renderHome(); };
+    $("bkCats").onclick=e=>{ const c=e.target.closest(".bk-chip"); if(c) c.classList.toggle("on"); };
+    $("bkSave").onclick=()=>{ b.maxDay=Math.min(31,Math.max(1,parseInt($("bkMaxDay").value)||3)); b.low=$("bkLow").value===""?"":Number($("bkLow").value);
+      b.kibbutz=$("bkKib").checked; b.skipCats=[...document.querySelectorAll("#bkCats .bk-chip.on")].map(x=>x.dataset.c); setB(b); budgetFlash("נשמר"); renderSheet(); renderHome(); };
+    $("bkReset").onclick=()=>{ if($("bkReset").dataset.s!=="1"){ $("bkReset").dataset.s="1"; $("bkReset").textContent="לחץ שוב לאישור"; return; } setB(null); renderSheet(); renderHome(); };
+  }
+  window.budgetBankCompute=compute; window.openBankSheet=openSheet;
+  function tick(){ try{ renderHome(); }catch(e){ console.warn("bank",e); } }
+  setInterval(tick,2500); setTimeout(tick,1200);
+})();
+</script>
 </body></html>
