@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>מנהל התקציב שלי – V4.4</title>
+<title>מנהל התקציב שלי – V4.5</title>
 <script>
 /* ===== Stage 1 hardening helpers (V4.3): escaping, incoming-state validation, Supabase URL validation ===== */
 window.escH=function(v){return String(v??"").replace(/[&<>"']/g,function(ch){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})};
@@ -69,9 +69,21 @@ window.sanitizeBudgetState=function(input){
   });
   var objFields=["categoryOverrides","amountOverrides","txMeta","spendeeCorrections",
                  "creditMatchRules","kibbutzRules","creditAuditRules","manualDeleted",
-                 "recDeleted","eduChecks"];
+                 "recDeleted","eduChecks","deletedRecords","settingsModAt","mapModAt"];
   objFields.forEach(function(k){
     if(st[k]!==undefined && st[k]!==null && !isObj(st[k])) fail(k+" אינו אובייקט");
+  });
+  /* Stage 3 stamp/tombstone maps: keep only finite numeric leaves, drop junk. */
+  function cleanStamps(m){
+    if(!isObj(m)) return m;
+    Object.keys(m).forEach(function(k){
+      if(isObj(m[k])) cleanStamps(m[k]);
+      else { var n=Number(m[k]); if(Number.isFinite(n)&&n>=0) m[k]=n; else delete m[k]; }
+    });
+    return m;
+  }
+  ["deletedRecords","settingsModAt","mapModAt","manualDeleted","recDeleted"].forEach(function(k){
+    if(isObj(st[k])) cleanStamps(st[k]);
   });
   if(st.alimony!==undefined && st.alimony!==null && !isObj(st.alimony)) fail("alimony");
   if(st.creditCardAudit!==undefined && st.creditCardAudit!==null && !isObj(st.creditCardAudit)) fail("creditCardAudit");
@@ -99,6 +111,7 @@ window.sanitizeBudgetState=function(input){
         if(typeof d==="string" && d!=="" && !/^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(d)) fail(k+"["+i+"]."+f+" תאריך לא תקין");
       });
       if(typeof row.month==="string" && row.month!=="" && !/^\d{4}-\d{2}$/.test(row.month)) fail(k+"["+i+"].month לא תקין");
+      if(row.modAt!==undefined && row.modAt!==null){ var mn=Number(row.modAt); row.modAt=(Number.isFinite(mn)&&mn>=0)?mn:0; }
       if(Array.isArray(row.history)) row.history.forEach(function(h,j){
         if(!isObj(h)) fail(k+"["+i+"].history["+j+"]");
         if(h.balance!==undefined && h.balance!==null && h.balance!==""){
@@ -129,6 +142,339 @@ window.sanitizeBudgetState=function(input){
   });
   return st;
 };
+/* ===== Stage 3 (V4.5): sync merge by stable id + modAt, tombstones, settings stamps =====
+   Design notes:
+   - Legacy records without an id get a DETERMINISTIC id (content hash + instance index
+     among identical rows), so two devices migrating the same synced data assign the
+     same ids and merge without duplication. Identical duplicate rows stay distinct
+     via the instance suffix.
+   - Records created after migration get a random id in save() (except natural keys:
+     recKey / hetziId / cardSmsId / cardPlanned.sms / kibbutz-import rows, which are
+     deterministic so regeneration/re-import dedupes instead of duplicating).
+   - save() diffs collections/settings against a baseline snapshot: changed/new
+     records get modAt=now, deleted records get a tombstone, changed settings leaves
+     get a per-path stamp. This covers every edit/delete path centrally.
+   - Merge: union by id, newer modAt wins, tombstone wins only if newer than the
+     record's modAt (an edit after a deletion resurrects deliberately). Legacy
+     manualDeleted (by signature) and recDeleted (by id) keep working, and manual
+     deletions are also written to manualDeleted so a V4.4 device does not resurrect.
+   - creditCardAudit is a snapshot document (a new import replaces it), so it merges
+     whole by its modAt/importedAt, with a tombstone for clearing it.
+   - Settings merge per leaf path (budgets.<category> included) by stamp; a deleted
+     category is an absent leaf with a newer stamp, so it is not resurrected. */
+window.localDateKey=function(d){ var x=d?new Date(d):new Date(); return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0"); };
+window.localMonthKey=function(d){ return window.localDateKey(d).slice(0,7); };
+window.budgetMerge3=(function(){
+  var ARRAY_COLLS=["manual","spendee","recurring","expectedExpenses","funds","manualExceptions","cardPlanned"];
+  var MAP_COLLS=["creditAuditRules","eduChecks","categoryOverrides","amountOverrides","txMeta","spendeeCorrections","creditMatchRules","kibbutzRules"];
+  var TTL=180*864e5;
+  var baseline=null;
+  function isObj(v){ return !!v && typeof v==="object" && !Array.isArray(v); }
+  function clone(v){ return v===undefined?undefined:JSON.parse(JSON.stringify(v)); }
+  function stable(v){
+    if(v===null||typeof v!=="object") return JSON.stringify(v===undefined?null:v);
+    if(Array.isArray(v)) return "["+v.map(stable).join(",")+"]";
+    return "{"+Object.keys(v).sort().map(function(k){ return JSON.stringify(k)+":"+stable(v[k]); }).join(",")+"}";
+  }
+  function hashStr(s){
+    function cyrb(str,seed){ var h1=0xdeadbeef^seed,h2=0x41c6ce57^seed;
+      for(var i=0;i<str.length;i++){ var ch=str.charCodeAt(i);
+        h1=Math.imul(h1^ch,2654435761); h2=Math.imul(h2^ch,1597334677); }
+      h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+      h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+      return (h2>>>0).toString(16).padStart(8,"0")+(h1>>>0).toString(16).padStart(8,"0"); }
+    return cyrb(s,0)+cyrb(s,97);
+  }
+  function contentOf(row){
+    if(!isObj(row)) return row;
+    var o={}; Object.keys(row).forEach(function(k){ if(k!=="id"&&k!=="modAt") o[k]=row[k]; }); return o;
+  }
+  function contentHash(row){ return hashStr(stable(contentOf(row))); }
+  function txSig(x){ return [String((x&&x.date)||"").slice(0,19),(x&&x.type)||"",(x&&x.category)||"",Number((x&&x.amount)||0).toFixed(2),(x&&x.note)||"",(x&&x.source)||"",(x&&x.recKey)||""].join("|"); }
+  function naturalId(coll,row){
+    if(!isObj(row)) return null;
+    if(coll==="manual"){
+      if(row.hetziId) return "hetzi-"+row.hetziId;
+      if(row.cardSmsId) return "card-"+row.cardSmsId;
+      if(row.recKey) return "rec-"+row.recKey;
+      if(row.source==="קיבוץ") return "kib-"+contentHash(row);
+    }
+    if(coll==="cardPlanned"&&row.sms) return "sms-"+row.sms;
+    if(coll==="spendee") return "sp-"+contentHash(row);
+    return null;
+  }
+  function legacyModAt(row){
+    if(!isObj(row)) return 0;
+    var cand=[row.modAt,row.updatedAt,row.createdAt,row.at,row.ackAt,row.importedAt];
+    for(var i=0;i<cand.length;i++){
+      var v=cand[i]; if(v===undefined||v===null||v==="") continue;
+      var n=typeof v==="number"?v:Date.parse(v);
+      if(Number.isFinite(n)&&n>0) return n;
+    }
+    return 0;
+  }
+  function randomId(coll){
+    try{ if(typeof crypto!=="undefined"&&crypto.randomUUID) return coll+"-"+crypto.randomUUID(); }catch(e){}
+    return coll+"-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+  }
+  /* Assign ids to rows that lack one. mode "legacy": deterministic (migration/merge).
+     mode "new": random for genuinely new rows (called from save() diff), natural keys
+     stay deterministic. Existing ids are never changed; collisions get an instance
+     suffix in array order (identical duplicates keep distinct ids). */
+  function ensureArrayIds(coll,rows,mode){
+    if(!Array.isArray(rows)) return rows;
+    var used={}, counts={};
+    rows.forEach(function(r){ if(isObj(r)&&r.id!==undefined&&r.id!==null&&String(r.id)!=="") used[String(r.id)]=(used[String(r.id)]||0)+1; });
+    rows.forEach(function(r){
+      if(!isObj(r)) return;
+      if(r.id!==undefined&&r.id!==null&&String(r.id)!==""){
+        r.id=String(r.id);
+        if(used[r.id]>1){ /* duplicate existing id: suffix later copies deterministically */
+          counts[r.id]=(counts[r.id]||0)+1;
+          if(counts[r.id]>1) r.id=r.id+"#"+counts[r.id];
+        }
+      }else{
+        var base=naturalId(coll,r);
+        if(!base) base=(mode==="new")?randomId(coll):("lg-"+coll+"-"+contentHash(r));
+        var id=base,n=1;
+        while(used[id]){ n++; id=base+"#"+n; }
+        r.id=id; used[id]=1;
+      }
+      if(!Number.isFinite(Number(r.modAt))||Number(r.modAt)<0) r.modAt=legacyModAt(r);
+      else r.modAt=Number(r.modAt);
+    });
+    return rows;
+  }
+  function ensureState(st,mode){
+    if(!isObj(st)) return st;
+    ARRAY_COLLS.forEach(function(c){ if(Array.isArray(st[c])) ensureArrayIds(c,st[c],mode||"legacy"); });
+    if(isObj(st.creditCardAudit)){
+      if(Array.isArray(st.creditCardAudit.rows)) ensureArrayIds("creditCardAudit",st.creditCardAudit.rows,mode||"legacy");
+      if(!Number.isFinite(Number(st.creditCardAudit.modAt))) st.creditCardAudit.modAt=legacyModAt(st.creditCardAudit);
+    }
+    if(!isObj(st.deletedRecords)) st.deletedRecords={};
+    if(!isObj(st.settingsModAt)) st.settingsModAt={};
+    if(!isObj(st.mapModAt)) st.mapModAt={};
+    return st;
+  }
+  function flattenSettings(obj,prefix,out){
+    out=out||{};
+    if(!isObj(obj)){ if(prefix) out[prefix]=obj; return out; }
+    var keys=Object.keys(obj);
+    if(!keys.length){ if(prefix) out[prefix]={}; return out; }
+    keys.forEach(function(k){
+      var path=prefix?prefix+"\u0001"+k:k, v=obj[k];
+      if(isObj(v)&&Object.keys(v).length) flattenSettings(v,path,out);
+      else out[path]=v;
+    });
+    return out;
+  }
+  function snapshot(st){
+    var snap={arrays:{},maps:{},settings:{},audit:null};
+    ARRAY_COLLS.forEach(function(c){
+      var m={};
+      (Array.isArray(st[c])?st[c]:[]).forEach(function(r){ if(isObj(r)&&r.id) m[String(r.id)]={h:contentHash(r),sig:c==="manual"?txSig(r):null}; });
+      snap.arrays[c]=m;
+    });
+    MAP_COLLS.forEach(function(c){
+      var m={};
+      if(isObj(st[c])) Object.keys(st[c]).forEach(function(k){ m[k]=hashStr(stable(st[c][k])); });
+      snap.maps[c]=m;
+    });
+    var leaves=flattenSettings(isObj(st.settings)?st.settings:{},"",{});
+    Object.keys(leaves).forEach(function(p){ snap.settings[p]=hashStr(stable(leaves[p])); });
+    if(isObj(st.creditCardAudit)) snap.audit=hashStr(stable(contentOf(st.creditCardAudit)));
+    return snap;
+  }
+  function init(st){ ensureState(st,"legacy"); baseline=snapshot(st); return st; }
+  function reset(st){ return init(st); }
+  function tombstone(st,coll,id,now){
+    if(!isObj(st.deletedRecords)) st.deletedRecords={};
+    if(!isObj(st.deletedRecords[coll])) st.deletedRecords[coll]={};
+    st.deletedRecords[coll][String(id)]=now;
+  }
+  /* Central diff, called from save() before persisting. Stamps edits, tombstones
+     deletions, stamps settings leaves. Baseline is reset whenever state is replaced
+     wholesale (cloud download/merge/restore), so incoming data is never re-stamped. */
+  function beforeSave(st){
+    if(!isObj(st)) return;
+    if(!baseline){ init(st); return; }
+    var now=Date.now();
+    ensureState(st,"new");
+    ARRAY_COLLS.forEach(function(c){
+      var rows=Array.isArray(st[c])?st[c]:[], prev=baseline.arrays[c]||{}, seen={};
+      rows.forEach(function(r){
+        if(!isObj(r)||!r.id) return;
+        var id=String(r.id); seen[id]=1;
+        var h=contentHash(r);
+        if(!prev[id]||prev[id].h!==h) r.modAt=Math.max(now,Number(r.modAt)||0);
+        var dead=isObj(st.deletedRecords[c])?Number(st.deletedRecords[c][id]||0):0;
+        if(dead&&Number(r.modAt||0)>=dead) delete st.deletedRecords[c][id];
+      });
+      Object.keys(prev).forEach(function(id){
+        if(seen[id]) return;
+        tombstone(st,c,id,now);
+        if(c==="manual"&&prev[id].sig){ st.manualDeleted=st.manualDeleted||{}; st.manualDeleted[prev[id].sig]=now; }
+        if(c==="recurring"){ st.recDeleted=st.recDeleted||{}; st.recDeleted[id]=now; }
+      });
+    });
+    MAP_COLLS.forEach(function(c){
+      var cur=isObj(st[c])?st[c]:{}, prev=baseline.maps[c]||{};
+      if(!isObj(st.mapModAt[c])) st.mapModAt[c]={};
+      Object.keys(cur).forEach(function(k){
+        if(prev[k]!==hashStr(stable(cur[k]))) st.mapModAt[c][k]=now;
+        var dead=isObj(st.deletedRecords[c])?Number(st.deletedRecords[c][k]||0):0;
+        if(dead&&Number(st.mapModAt[c][k]||0)>=dead) delete st.deletedRecords[c][k];
+      });
+      Object.keys(prev).forEach(function(k){ if(!(k in cur)) tombstone(st,c,k,now); });
+    });
+    var leaves=flattenSettings(isObj(st.settings)?st.settings:{},"",{});
+    Object.keys(leaves).forEach(function(p){
+      if(baseline.settings[p]!==hashStr(stable(leaves[p]))) st.settingsModAt[p]=now;
+    });
+    Object.keys(baseline.settings).forEach(function(p){
+      if(!(p in leaves)) st.settingsModAt[p]=now; /* deletion stamp: absent leaf + newer stamp wins */
+    });
+    if(isObj(st.creditCardAudit)){
+      var ah=hashStr(stable(contentOf(st.creditCardAudit)));
+      if(baseline.audit!==ah) st.creditCardAudit.modAt=Math.max(now,Number(st.creditCardAudit.modAt)||0);
+      var adead=isObj(st.deletedRecords.creditCardAudit)?Number(st.deletedRecords.creditCardAudit.__audit__||0):0;
+      if(adead&&Number(st.creditCardAudit.modAt||0)>=adead) delete st.deletedRecords.creditCardAudit.__audit__;
+    }else if(baseline.audit){
+      tombstone(st,"creditCardAudit","__audit__",now);
+    }
+    baseline=snapshot(st);
+  }
+  function mergeStampMaps(a,b){
+    var out={};
+    [a,b].forEach(function(src){
+      if(!isObj(src)) return;
+      Object.keys(src).forEach(function(k){
+        var v=src[k];
+        if(isObj(v)){ out[k]=mergeStampMaps(out[k]||{},v); }
+        else out[k]=Math.max(Number(out[k]||0),Number(v||0));
+      });
+    });
+    return out;
+  }
+  function pruneTombstones(map,now){
+    Object.keys(map).forEach(function(coll){
+      if(!isObj(map[coll])){ delete map[coll]; return; }
+      Object.keys(map[coll]).forEach(function(id){ if(now-Number(map[coll][id]||0)>TTL) delete map[coll][id]; });
+    });
+    return map;
+  }
+  function mergeArray(coll,L,R,dead,manualDead,recDead){
+    var byId={}, order=[];
+    function consider(row){
+      if(!isObj(row)||!row.id) return;
+      var id=String(row.id), prev=byId[id];
+      if(!prev){ byId[id]=clone(row); order.push(id); return; }
+      var pick=Number(row.modAt||0)>Number(prev.modAt||0)?clone(row):prev;
+      if(coll==="recurring"){
+        var done={}; [].concat(prev.done||[],row.done||[]).forEach(function(m){ done[m]=1; });
+        pick.done=Object.keys(done).sort();
+        var het={}; [].concat(prev.hetziRecIds||[],row.hetziRecIds||[]).forEach(function(x){ het[x]=1; });
+        if(Object.keys(het).length) pick.hetziRecIds=Object.keys(het);
+      }
+      byId[id]=pick;
+    }
+    (Array.isArray(L)?L:[]).forEach(consider);
+    (Array.isArray(R)?R:[]).forEach(consider);
+    return order.map(function(id){ return byId[id]; }).filter(function(r){
+      var modAt=Number(r.modAt||0);
+      if(Number((dead&&dead[String(r.id)])||0)>modAt) return false;
+      if(coll==="manual"&&Number((manualDead&&manualDead[txSig(r)])||0)>modAt) return false;
+      if(coll==="recurring"&&Number((recDead&&recDead[String(r.id)])||0)>modAt) return false;
+      return true;
+    });
+  }
+  function mapEntryStamp(coll,key,val,stamps){
+    var s=Number((stamps&&stamps[coll]&&stamps[coll][key])||0);
+    return Math.max(s,legacyModAt(val));
+  }
+  function mergeMap(coll,L,R,dead,stampsL,stampsR){
+    var out={}, keys={};
+    [L,R].forEach(function(src){ if(isObj(src)) Object.keys(src).forEach(function(k){ keys[k]=1; }); });
+    Object.keys(keys).forEach(function(k){
+      var inL=isObj(L)&&k in L, inR=isObj(R)&&k in R;
+      var sL=inL?mapEntryStamp(coll,k,L[k],stampsL):-1;
+      var sR=inR?mapEntryStamp(coll,k,R[k],stampsR):-1;
+      var pick=inR&&sR>sL?R[k]:L[k], stamp=Math.max(sL,sR);
+      if(Number((dead&&dead[k])||0)>stamp) return;
+      out[k]=clone(pick);
+    });
+    return out;
+  }
+  function mergeSettings(L,R){
+    var leavesL=flattenSettings(isObj(L.settings)?L.settings:{},"",{});
+    var leavesR=flattenSettings(isObj(R.settings)?R.settings:{},"",{});
+    var stampsL=isObj(L.settingsModAt)?L.settingsModAt:{};
+    var stampsR=isObj(R.settingsModAt)?R.settingsModAt:{};
+    var paths={}, out={};
+    [leavesL,leavesR,stampsL,stampsR].forEach(function(src){ Object.keys(src).forEach(function(p){ paths[p]=1; }); });
+    Object.keys(paths).forEach(function(p){
+      var inL=p in leavesL, inR=p in leavesR;
+      var sL=Number(stampsL[p]||0), sR=Number(stampsR[p]||0);
+      var takeR=sR>sL;
+      if(takeR?!inR:!inL) return; /* winning side deleted/absent: leaf stays absent */
+      var parts=p.split("\u0001"), node=out;
+      for(var i=0;i<parts.length-1;i++){ if(!isObj(node[parts[i]])) node[parts[i]]={}; node=node[parts[i]]; }
+      node[parts[parts.length-1]]=clone(takeR?leavesR[p]:leavesL[p]);
+    });
+    if(!isObj(out.budgets)) out.budgets={};
+    return out;
+  }
+  function merge(Lin,Rin){
+    var L=ensureState(clone(isObj(Lin)?Lin:{}),"legacy");
+    var R=ensureState(clone(isObj(Rin)?Rin:{}),"legacy");
+    var now=Date.now();
+    var out=clone(L);
+    Object.keys(R).forEach(function(k){ if(!(k in out)&&k!=="autoBackups") out[k]=clone(R[k]); });
+    out.deletedRecords=pruneTombstones(mergeStampMaps(L.deletedRecords,R.deletedRecords),now);
+    out.settingsModAt=mergeStampMaps(L.settingsModAt,R.settingsModAt);
+    out.mapModAt=mergeStampMaps(L.mapModAt,R.mapModAt);
+    ["manualDeleted","recDeleted"].forEach(function(k){
+      var m=mergeStampMaps(L[k],R[k]);
+      Object.keys(m).forEach(function(id){ if(now-Number(m[id]||0)>TTL) delete m[id]; });
+      out[k]=m;
+    });
+    ARRAY_COLLS.forEach(function(c){
+      out[c]=mergeArray(c,L[c],R[c],out.deletedRecords[c],out.manualDeleted,out.recDeleted);
+    });
+    MAP_COLLS.forEach(function(c){
+      if(isObj(L[c])||isObj(R[c])) out[c]=mergeMap(c,L[c],R[c],out.deletedRecords[c],L.mapModAt,R.mapModAt);
+    });
+    /* creditCardAudit: snapshot document, newer wins whole; clear-tombstone wins if newer */
+    var auditDead=Number((out.deletedRecords.creditCardAudit||{}).__audit__||0);
+    var aL=isObj(L.creditCardAudit)?L.creditCardAudit:null;
+    var aR=isObj(R.creditCardAudit)?R.creditCardAudit:null;
+    var audit=null;
+    if(aL&&aR) audit=Number(aR.modAt||0)>Number(aL.modAt||0)?clone(aR):clone(aL);
+    else audit=clone(aL||aR);
+    if(audit&&auditDead>Number(audit.modAt||0)) audit=null;
+    out.creditCardAudit=audit;
+    out.settings=mergeSettings(L,R);
+    if(L.alimony||R.alimony){
+      var a=L.alimony,b=R.alimony;
+      if(a&&b){ var w=Number(b.modAt||0)>Number(a.modAt||0)?b:a, o=w===a?b:a;
+        var m=clone(w); m.indices=Object.assign({},o.indices||{},w.indices||{}); out.alimony=m; }
+      else out.alimony=clone(a||b);
+    }
+    if(Array.isArray(L.changeLog)||Array.isArray(R.changeLog)){
+      var seen={}, log=[];
+      [].concat(L.changeLog||[],R.changeLog||[]).forEach(function(e){
+        var k=stable(e); if(seen[k]) return; seen[k]=1; log.push(clone(e));
+      });
+      log.sort(function(x,y){ return String(y&&y.t||"").localeCompare(String(x&&x.t||"")); });
+      out.changeLog=log.slice(0,30);
+    }
+    if(L.autoBackups) out.autoBackups=L.autoBackups; else delete out.autoBackups;
+    return out;
+  }
+  return {merge:merge,init:init,reset:reset,beforeSave:beforeSave,ensureState:ensureState,
+          txSig:txSig,contentHash:contentHash,ARRAY_COLLS:ARRAY_COLLS,MAP_COLLS:MAP_COLLS};
+})();
 </script>
 <style id="app-styles">
 /* migrated style block 1 */
@@ -1830,7 +2176,7 @@ body{
 <style>html.qa-direct,html.qa-direct body{background:#5b4b8a!important}html.qa-direct body>*:not(.qa-keep){visibility:hidden!important}html.qa-direct #qaBack{background:#5b4b8a!important}</style>
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#5b4b8a">
-<meta name="app-version" content="V4.4">
+<meta name="app-version" content="V4.5">
 <meta name="build-stage" content="perf-boot-v1">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3554,6 +3900,7 @@ function isFixedCategory(c){
 
 const SEED_STATE={"settings":{"incomeTarget":0,"savingTarget":0,"budgets":{"שכירות + ארנונה":0,"קיבוץ – הוצאות דירה":0,"קיבוץ – מחיה":0,"הוצאות חינוך":0,"קיבוץ – פנאי ותרבות":0,"מזונות":0,"מזון וטואלטיקה":0,"אוכל בחוץ":0,"דלק":0,"אחזקת רכב":0,"רישוי וביטוח רכב":0,"ביטוחים - אילן":0,"טיפול פסיכולוגי":0,"סיגריות":0,"אלכוהול":0,"בילויים":0,"חוגים":0,"ביגוד":0,"אירועים ומתנות":0,"קניות לבית":0,"תרופות ורופאים":0,"טלפון":0,"תמי 4":0,"תחבורה":0,"מדיה":0,"שונות":0}},"spendee":[],"manual":[],"lastImport":null};
 let state=JSON.parse(localStorage.getItem("budgetV36")||"null")||JSON.parse(JSON.stringify(SEED_STATE))
+try{ window.budgetMerge3.init(state); }catch(e){ console.warn("stage3 init",e); }
 const $=id=>document.getElementById(id), fmt=n=>"₪"+Number(n||0).toLocaleString("he-IL",{maximumFractionDigits:2})
 
 const SUPABASE_DEFAULT_URL="https://pznpibrlcbjpcoxagxns.supabase.co";
@@ -3650,6 +3997,7 @@ function saveStateToLocalStorage(){
   }
 }
 function save(markDirty=true){
+ try{ window.budgetMerge3.beforeSave(state); }catch(e){ console.warn("stage3 beforeSave",e); }
  if(typeof invalidateAllTxCache==="function") invalidateAllTxCache();
  saveStateToLocalStorage();
  try{ recVaultSync(); }catch(e){}
@@ -3827,53 +4175,9 @@ function budgetFlash(msg){
 }
 function unionJson(a,b){ const seen=new Set(),res=[]; (a||[]).concat(b||[]).forEach(v=>{ const j=JSON.stringify(v); if(!seen.has(j)){ seen.add(j); res.push(v); } }); return res; }
 function mergeBudgetStates(L,R){
-  L=L||{}; R=R||{};
-  const now=Date.now(), TTL=180*864e5, clone=v=>JSON.parse(JSON.stringify(v));
-  const out=clone(L);
-  Object.keys(R).forEach(k=>{ if(!(k in out)&&k!=="autoBackups") out[k]=clone(R[k]); });
-  ["recDeleted","manualDeleted"].forEach(k=>{
-    const m={};
-    [R[k],L[k]].forEach(src=>{ if(src&&typeof src==="object") Object.keys(src).forEach(id=>{ m[id]=Math.max(Number(m[id]||0),Number(src[id]||0)); }); });
-    Object.keys(m).forEach(id=>{ if(now-m[id]>TTL) delete m[id]; });
-    out[k]=m;
-  });
-  // recurring rules: union by id, newer edit wins, "done" months are unioned
-  const rm=new Map();
-  (R.recurring||[]).concat(L.recurring||[]).forEach(r=>{
-    if(!r||!r.id) return;
-    const prev=rm.get(r.id);
-    if(!prev){ rm.set(r.id,clone(r)); return; }
-    const pick=(Number(r.modAt||0)>=Number(prev.modAt||0))?clone(r):prev;
-    pick.done=Array.from(new Set([].concat(prev.done||[],r.done||[]))).sort();
-    rm.set(r.id,pick);
-  });
-  out.recurring=[...rm.values()].filter(r=>!out.recDeleted[r.id]);
-  // manual transactions: union by signature; a deletion on one side removes the row from the other side's copy
-  const seen=new Set(), man=[], lmd=L.manualDeleted||{}, rmd=R.manualDeleted||{};
-  (L.manual||[]).forEach(x=>{ const sg=txSig(x); if(seen.has(sg)||rmd[sg]) return; seen.add(sg); man.push(x); });
-  (R.manual||[]).forEach(x=>{ const sg=txSig(x); if(seen.has(sg)||lmd[sg]) return; seen.add(sg); man.push(x); });
-  out.manual=man;
-  if((R.spendee||[]).length>(L.spendee||[]).length) out.spendee=clone(R.spendee);
-  ["categoryOverrides","amountOverrides","txMeta","spendeeCorrections","creditMatchRules","kibbutzRules"].forEach(k=>{
-    const a=L[k], b=R[k];
-    if(Array.isArray(a)||Array.isArray(b)) out[k]=unionJson(a,b);
-    else if((a&&typeof a==="object")||(b&&typeof b==="object")) out[k]=Object.assign({},b||{},a||{});
-  });
-  const ls=L.settings||{}, rs=R.settings||{}, st=Object.assign({},rs,ls);
-  Object.keys(rs).forEach(k=>{
-    const a=ls[k], b=rs[k];
-    if(Array.isArray(a)&&Array.isArray(b)) st[k]=unionJson(a,b);
-    else if(a&&b&&typeof a==="object"&&typeof b==="object"&&!Array.isArray(a)&&!Array.isArray(b)) st[k]=Object.assign({},b,a);
-  });
-  out.settings=st;
-  // alimony linkage: newer edit wins, but cached CPI values are unioned
-  if(L.alimony||R.alimony){
-    const a=L.alimony, b=R.alimony;
-    if(a&&b){ const w=(Number(b.modAt||0)>Number(a.modAt||0))?b:a, o=(w===a)?b:a; const m=clone(w); m.indices=Object.assign({},o.indices||{},w.indices||{}); out.alimony=m; }
-    else out.alimony=clone(a||b);
-  }
-  if(L.autoBackups) out.autoBackups=L.autoBackups; else delete out.autoBackups;
-  return out;
+  /* Stage 3: union by stable id, newer modAt wins, tombstones, settings per-leaf
+     stamps. See budgetMerge3 in the head helpers block. CAS/upload unchanged. */
+  return window.budgetMerge3.merge(L,R);
 }
 window.mergeBudgetStates=mergeBudgetStates;
 function recVaultRead(){ try{ return JSON.parse(localStorage.getItem("budgetV36_recVault")||"{}")||{}; }catch(e){ return {}; } }
@@ -3911,7 +4215,7 @@ function recRecoverFromBackups(force){
     localStorage.setItem("budgetRecRecoverSeen",sig);
     const names=[...found.values()].slice(0,8).map(r=>r.category+" ₪"+Number(r.amount).toFixed(0)).join(", ");
     if(!confirm("נמצאו "+found.size+" הוצאות חוזרות בגיבויים האוטומטיים של המכשיר שאינן קיימות כעת:\n"+names+(found.size>8?" ועוד…":"")+"\n\nלשחזר אותן?")) return 0;
-    const cy=new Date().toISOString().slice(0,7);
+    const cy=localMonthKey();
     state.manual=Array.isArray(state.manual)?state.manual:[];
     found.forEach(r=>{
       const c=JSON.parse(JSON.stringify(r)); c.modAt=Date.now();
@@ -3934,7 +4238,7 @@ async function mergeWithCloud(row,depth){
   let remoteData; try{ remoteData=sanitizeBudgetState(row.data); }catch(e){ setCloudStatus("נתוני הענן אינם תקינים ולא הוחלו: "+e.message,"bad"); return; }
   const merged=mergeBudgetStates(state,remoteData);
   const keep=state.autoBackups;
-  cloudApplying=true; state=merged; if(keep) state.autoBackups=keep; saveStateToLocalStorage(); cloudApplying=false;
+  cloudApplying=true; state=merged; if(keep) state.autoBackups=keep; try{ window.budgetMerge3.reset(state); }catch(e){} saveStateToLocalStorage(); cloudApplying=false;
   cloudRowId=row.id||cloudRowId;
   localStorage.setItem("budgetCloudLastSync",row.updated_at||new Date().toISOString());
   markLocalChange();
@@ -3987,6 +4291,7 @@ async function histRestore(id,mode){
   let histData; try{ histData=sanitizeBudgetState(r.data.data); }catch(e){ alert("הגרסה השמורה אינה תקינה ולא שוחזרה: "+e.message); return; }
   const next=mode==="merge"?mergeBudgetStates(state,histData):histData;
   state=next; if(keep) state.autoBackups=keep;
+  try{ window.budgetMerge3.reset(state); }catch(e){}
   save();
   try{ if(typeof invalidateAllTxCache==="function") invalidateAllTxCache(); buildMonths();buildAnnualYears();render();renderAnnual(); }catch(e){}
   const ov=document.getElementById("histOverlay"); if(ov) ov.remove();
@@ -4023,7 +4328,7 @@ window.histOpenPicker=histOpenPicker;
     try{ const f=window[n]; if(typeof f==="function") window[n]=function(){ try{ localStorage.setItem("budgetLastExport",String(Date.now())); }catch(e){} return f.apply(this,arguments); }; }catch(e){}
   });
   setTimeout(()=>{ try{
-    const last=Number(localStorage.getItem("budgetLastExport")||0), day=new Date().toISOString().slice(0,10);
+    const last=Number(localStorage.getItem("budgetLastExport")||0), day=localDateKey();
     if(Date.now()-last>7*864e5 && localStorage.getItem("budgetBackupNagDay")!==day){
       localStorage.setItem("budgetBackupNagDay",day);
       budgetFlash("עברו יותר משבוע מהגיבוי האחרון לקובץ. הגדרות ← גיבוי ושחזור ← גיבוי המערכת");
@@ -4137,6 +4442,7 @@ async function downloadStateFromCloud(manual=false){
  if(!(await safeguardBeforeApplyingCloudState(cloudData))) return;
  cloudApplying=true;
  state=cloudData;
+ try{ window.budgetMerge3.reset(state); }catch(e){}
  saveStateToLocalStorage();
  cloudApplying=false;
  cloudRowId=row.id;
@@ -4200,6 +4506,7 @@ function subscribeCloudRealtime(){
     if(!(await safeguardBeforeApplyingCloudState(remoteData))) return;
     cloudApplying=true;
     state=remoteData;
+    try{ window.budgetMerge3.reset(state); }catch(e){}
     saveStateToLocalStorage();
     cloudApplying=false;
     cloudRowId=remote.id||cloudRowId;
@@ -4617,7 +4924,7 @@ function addFund(){
   const accountNumber=prompt("מספר חשבון (אופציונלי — אם יש כמה חשבונות תחת אותה קרן, זה השדה שמבדיל ביניהם)","")||"";
   const balance=Number(prompt("יתרה נוכחית בש\"ח","0"));
   if(!Number.isFinite(balance)||balance<0) return alert("יתרה לא תקינה");
-  const date=prompt("תאריך היתרה (YYYY-MM-DD)",new Date().toISOString().slice(0,10))||new Date().toISOString().slice(0,10);
+  const date=prompt("תאריך היתרה (YYYY-MM-DD)",localDateKey())||localDateKey();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alert("תאריך לא תקין");
   const monthlyDeposit=Number(prompt("הפקדה חודשית משוערת בש\"ח (אופציונלי, אפשר 0)","0"))||0;
   const notes=prompt("הערות (אופציונלי)","")||"";
@@ -4661,7 +4968,7 @@ function updateFundBalance(id){
   const latest=fundLatestEntry(f);
   const balance=Number(prompt("יתרה מעודכנת בש\"ח",latest?String(latest.balance):"0"));
   if(!Number.isFinite(balance)||balance<0) return alert("יתרה לא תקינה");
-  const date=prompt("תאריך היתרה (YYYY-MM-DD)",new Date().toISOString().slice(0,10))||new Date().toISOString().slice(0,10);
+  const date=prompt("תאריך היתרה (YYYY-MM-DD)",localDateKey())||localDateKey();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alert("תאריך לא תקין");
   f.history=f.history||[];
   const existing=f.history.find(h=>h.date===date);
@@ -4941,14 +5248,14 @@ function parseFundsCSVLocally(csvText){
       if(y.length===2) y="20"+y;
       return {date:`${y}-${mo.padStart(2,"0")}-${d.padStart(2,"0")}`,guessed:false};
     }
-    return {date:new Date().toISOString().slice(0,10),guessed:true};
+    return {date:localDateKey(),guessed:true};
   };
   const items=[];
   for(let i=1;i<lines.length;i++){
     const cols=parseCSVLine(lines[i]);
     const balance=moneyNum(cols[balanceIdx]);
     if(!balance) continue; // skip rows without a usable balance
-    const d=dateIdx>=0?parseDate(cols[dateIdx]):{date:new Date().toISOString().slice(0,10),guessed:true};
+    const d=dateIdx>=0?parseDate(cols[dateIdx]):{date:localDateKey(),guessed:true};
     items.push({
       type:guessType(typeIdx>=0&&cols[typeIdx]?cols[typeIdx]:(providerIdx>=0?cols[providerIdx]:"")),
       provider:providerIdx>=0?String(cols[providerIdx]||"").trim():"",
@@ -4980,7 +5287,7 @@ function parseFundsJsonArray(textOut){
       fundNumber:String(x.fundNumber||"").trim(),
       accountNumber:String(x.accountNumber||"").trim(),
       balance:Number(x.balance)||0,
-      date:hasRealDate?x.date:new Date().toISOString().slice(0,10),
+      date:hasRealDate?x.date:localDateKey(),
       dateGuessed:!hasRealDate
     };
   });
@@ -5320,7 +5627,7 @@ function norm(s){
 function shiftMonth(dateStr,delta){
  const d=new Date(dateStr.slice(0,10)+"T12:00:00");
  d.setMonth(d.getMonth()+delta);
- return d.toISOString().slice(0,7)
+ return localMonthKey(d)
 }
 function budgetMonth(x){
   // החל מ-V3.6 התאריך ב-Spendee הוא מקור האמת לחודש התקציבי.
@@ -5355,7 +5662,7 @@ function parseCSV(text){
 
 function parseAuditDate(v){
  if(v===null||v===undefined||v==="")return "";
- if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);
+ if(v instanceof Date&&!isNaN(v))return localDateKey(v);
  if(typeof v==="number"&&window.XLSX?.SSF){const d=XLSX.SSF.parse_date_code(v);if(d)return `${d.y}-${String(d.m).padStart(2,"0")}-${String(d.d).padStart(2,"0")}`;}
  const t=String(v).trim();let m=t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
  if(m)return `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`;
@@ -5804,9 +6111,9 @@ function allTx(){
   return rows;
 }
 function buildMonths(){
- const s=new Set(allTx().flatMap(x=>[txMonth(x),budgetMonth(x)])); let d=new Date(); for(let i=-4;i<=6;i++){let x=new Date(d.getFullYear(),d.getMonth()+i,1);s.add(x.toISOString().slice(0,7))}
+ const s=new Set(allTx().flatMap(x=>[txMonth(x),budgetMonth(x)])); let d=new Date(); for(let i=-4;i<=6;i++){let x=new Date(d.getFullYear(),d.getMonth()+i,1);s.add(localMonthKey(x))}
  const old=$("month").value; $("month").innerHTML=[...s].sort().reverse().map(m=>`<option value="${escH(m)}">${new Intl.DateTimeFormat("he-IL",{month:"long",year:"numeric"}).format(new Date(m+"-01T12:00:00"))}</option>`).join("");
- if(old&&s.has(old))$("month").value=old; else $("month").value=new Date().toISOString().slice(0,7)
+ if(old&&s.has(old))$("month").value=old; else $("month").value=localMonthKey()
 }
 function expenseAmount(x){return x.type.toLowerCase()=="expense"?Math.abs(x.amount):0}
 function incomeAmount(x){return x.type.toLowerCase()=="income"?Math.abs(x.amount):0}
@@ -6574,7 +6881,7 @@ function addExpectedExpense(){
  let amount=Number(prompt("סכום צפוי בש״ח",""));
  if(!amount||amount<0)return alert("סכום לא תקין");
 
- const selectedMonth=($("month")&&$("month").value)||new Date().toISOString().slice(0,7);
+ const selectedMonth=($("month")&&$("month").value)||localMonthKey();
  let dueDate=prompt("תאריך צפוי בפורמט YYYY-MM-DD (אפשר להשאיר ריק אם לא ידוע)", selectedMonth+"-25")||"";
  if(dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate))return alert("תאריך לא תקין");
  let month=dueDate?dueDate.slice(0,7):selectedMonth;
@@ -6692,7 +6999,7 @@ function renderExpectedDashboard(){
  ensureV4State(); rc471RefreshLearnedExpected();
  const list=$("expectedDashboardList"), totalEl=$("expectedDashboardTotal");
  if(!list||!totalEl)return;
- const m=($("month")&&$("month").value)||new Date().toISOString().slice(0,7);
+ const m=($("month")&&$("month").value)||localMonthKey();
  const arr=state.expectedExpenses.filter(e=>e.month===m).sort((a,b)=>(a.dueDate||a.month).localeCompare(b.dueDate||b.month));
  const pending=arr.filter(e=>!e.paid);
  const total=pending.reduce((a,e)=>a+Number(e.amount||0),0);
@@ -6723,8 +7030,8 @@ function migrateMisclassifiedExpectedExceptions(){
      id:e.id||Date.now()+"-"+Math.random().toString(36).slice(2),
      name:e.name||"הוצאה חריגה",
      amount:Number(e.amount||0),
-     date:e.dueDate||((e.month||new Date().toISOString().slice(0,7))+"-01"),
-     month:e.month||((e.dueDate||"").slice(0,7))||new Date().toISOString().slice(0,7),
+     date:e.dueDate||((e.month||localMonthKey())+"-01"),
+     month:e.month||((e.dueDate||"").slice(0,7))||localMonthKey(),
      category:"אחר",
      note:"",
      createdAt:e.createdAt||new Date().toISOString()
@@ -6740,7 +7047,7 @@ function ensureExceptionState(){
  if(!state.__rc5Migrated){
    const changed=migrateMisclassifiedExpectedExceptions();
    state.__rc5Migrated=true;
-   if(changed) try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}
+   if(changed) try{ window.budgetMerge3.beforeSave(state); localStorage.setItem("budgetV36",JSON.stringify(state)); }catch(e){}
  }
 }
 function addManualException(){
@@ -6749,7 +7056,7 @@ function addManualException(){
  if(!name)return;
  let amount=Number(prompt("סכום ההוצאה בש״ח",""));
  if(!amount||amount<0)return alert("סכום לא תקין");
- const selectedMonth=($("month")&&$("month").value)||new Date().toISOString().slice(0,7);
+ const selectedMonth=($("month")&&$("month").value)||localMonthKey();
  let date=prompt("תאריך ההוצאה בפורמט YYYY-MM-DD",selectedMonth+"-18")||"";
  if(date && !/^\d{4}-\d{2}-\d{2}$/.test(date))return alert("תאריך לא תקין");
  let category=prompt("קטגוריה (למשל רכב, בית, אירועים ומתנות, בריאות)","רכב")||"אחר";
@@ -6783,7 +7090,7 @@ function renderExceptionDashboard(){
  ensureExceptionState();
  const list=$("exceptionDashboardList"), totalEl=$("exceptionDashboardTotal");
  if(!list||!totalEl)return;
- const m=($("month")&&$("month").value)||new Date().toISOString().slice(0,7);
+ const m=($("month")&&$("month").value)||localMonthKey();
  const arr=state.manualExceptions.filter(e=>e.month===m).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
  const total=arr.reduce((a,e)=>a+Number(e.amount||0),0);
  totalEl.textContent=fmt(total);
@@ -6822,7 +7129,7 @@ function v4Analysis(m,tx,bud,income,spendForBudget,savings,expected,days,isCur){
  reconcileAugustKibbutzExpected();
  ensureKibbutzExpectedExpenses();
  reconcileKibbutzExpectedExpenses();
- const manualExceptionTotal = exceptionTotalForMonth((($("month")&&$("month").value)||new Date().toISOString().slice(0,7)));
+ const manualExceptionTotal = exceptionTotalForMonth((($("month")&&$("month").value)||localMonthKey()));
  ensureV4State(); const expenseTx=tx.filter(x=>(x.type||"").toLowerCase()==="expense" && !["תכנית חיסכון","חיסכון"].includes(norm(x.category)));
  matchExpectedExpenses(tx);
  renderExpectedDashboard();
@@ -7450,7 +7757,7 @@ function render(){
  let pct=totalBudget?spendForBudget/totalBudget*100:0; $("spentPct").textContent=pct.toFixed(0)+"% דווח בפועל";$("remaining").textContent="פנוי לאחר שמירת עתודה "+fmt(Math.max(0,totalBudget-spendForBudget-reservedDelayed));
  let p=$("overall");p.className="progress "+(pct>=100?"bad":pct>=75?"warn":"");p.firstElementChild.style.width=Math.min(100,pct)+"%";
  const [yy,mm]=m.split("-").map(Number),now=new Date(),days=new Date(yy,mm,0).getDate(),isCur=now.getFullYear()==yy&&now.getMonth()+1==mm;
- let day=isCur?now.getDate():(m<new Date().toISOString().slice(0,7)?days:1), expected=day/days;
+ let day=isCur?now.getDate():(m<localMonthKey()?days:1), expected=day/days;
  const v4=v4Analysis(m,tx,bud,income,spendForBudget,savings,expected,days,isCur);
  renderExceptionDashboard();
  updateSafetyBufferStatus();
@@ -7852,7 +8159,7 @@ async function exportEncryptedBackup(){
     const env=await encryptBackupEnvelope(clean,pw);
     const blob=new Blob([JSON.stringify(env,null,2)],{type:"application/json"});
     const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
-    a.download="budget-backup-encrypted-"+new Date().toISOString().slice(0,10)+".json";
+    a.download="budget-backup-encrypted-"+localDateKey()+".json";
     a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
     try{ localStorage.setItem("budgetLastExport",String(Date.now())); }catch(e){}
     budgetFlash("הגיבוי המוצפן נוצר ✓ שמור אותו ואת הסיסמה במקום בטוח");
@@ -7886,6 +8193,7 @@ async function applyRestoredBackup(restored,meta){
   restored.manual=Array.isArray(restored.manual)?restored.manual:[];
   state=restored;
   if(keep) state.autoBackups=keep;
+  try{ window.budgetMerge3.reset(state); }catch(e){}
   save();init();showPage("budget");
   alert("הגיבוי שוחזר בהצלחה ✓\n\nהמצב שהיה לפני השחזור נשמר: אפשר לחזור אליו מהגדרות ← גיבוי ושחזור ← שחזור גיבוי אוטומטי אחרון, או מגרסאות שמורות בענן אם אתה מחובר.");
   return true;
@@ -7899,7 +8207,7 @@ async function shareBackupToDrive(){
   if(!confirmPlainExport()) return;
   try{
     const blob=new Blob([JSON.stringify(cleanStateForBackup(state),null,2)],{type:"text/plain"});
-    const fname="budget-v4-backup-"+new Date().toISOString().slice(0,10)+".json";
+    const fname="budget-v4-backup-"+localDateKey()+".json";
     const file=new File([blob],fname,{type:"text/plain"});
     if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
       await navigator.share({files:[file],title:"גיבוי מנהל התקציב שלי",text:"קובץ גיבוי של מנהל התקציב שלי"});
@@ -8078,7 +8386,7 @@ async function exportFullExcelReport(){
     const blob=new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
     const a=document.createElement("a");
     a.href=URL.createObjectURL(blob);
-    a.download=`דוח-תקציב-מלא-${new Date().toISOString().slice(0,10)}.xlsx`;
+    a.download=`דוח-תקציב-מלא-${localDateKey()}.xlsx`;
     a.click();
     URL.revokeObjectURL(a.href);
   }catch(e){
@@ -8790,7 +9098,7 @@ function init(){
  // Fast first paint: month list + main dashboard only.
  buildMonths();
  showFinanceView("expenses");
- if($("mdate")) $("mdate").value=new Date().toISOString().slice(0,10);
+ if($("mdate")) $("mdate").value=localDateKey();
  if($("mcat")) $("mcat").innerHTML=Object.keys(state.settings.budgets||{}).map(x=>`<option value="${escH(x)}">${escH(x)}</option>`).join("");
  if(typeof render==="function") render();
  if(typeof window.__updateModernDashboard==="function") window.__updateModernDashboard();
@@ -11568,7 +11876,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       }catch(e){}
       try{
         const today = new Date();
-        const todayKey = today.toISOString().slice(0,10);
+        const todayKey = localDateKey(today);
         const isCurMonth = mk === (typeof localCurrentMonthKey==="function"?localCurrentMonthKey():todayKey.slice(0,7));
         if(isCurMonth){
           const todaySpend = tx.filter(x=>(x.type||"").toLowerCase()==="expense" && String(x.date||"").slice(0,10)===todayKey)
@@ -11942,7 +12250,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
   // single specific trigger, but a daily snapshot bounds the damage to at most one day.
   window.dailyAutoBackupIfNeeded = function(){
     try{
-      const today = new Date().toISOString().slice(0,10);
+      const today = localDateKey();
       if(localStorage.getItem("budgetV36_lastDailyBackup") === today) return;
       window.autoBackupBeforeImport("daily");
       localStorage.setItem("budgetV36_lastDailyBackup", today);
@@ -11956,6 +12264,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       const snap=list[0];
       if(!confirm("לשחזר את הגיבוי האוטומטי מ-"+new Date(snap.when).toLocaleString("he-IL")+"?")) return;
       state=sanitizeBudgetState(snap.state);
+      try{ window.budgetMerge3.reset(state); }catch(e){}
       if(typeof saveStateToLocalStorage==="function") saveStateToLocalStorage();
       else localStorage.setItem("budgetV36", JSON.stringify(state));
       location.reload();
@@ -11976,7 +12285,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     try{
       const mk=monthKey || ($("month")&&$("month").value) || (typeof localCurrentMonthKey==="function"?localCurrentMonthKey():"");
       const now=new Date();
-      const curKey=typeof localCurrentMonthKey==="function"?localCurrentMonthKey():now.toISOString().slice(0,7);
+      const curKey=typeof localCurrentMonthKey==="function"?localCurrentMonthKey():localMonthKey(now);
       if(mk!==curKey){ box.hidden=true; return; }
       const ws=startOfWeek(now);
       const we=new Date(ws); we.setDate(we.getDate()+7);
@@ -12192,7 +12501,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     return new Intl.NumberFormat("he-IL",{style:"currency",currency:"ILS",maximumFractionDigits:0}).format(Number(n||0));
   }
   function mk(){
-    return ($("month")&&$("month").value)||(typeof localCurrentMonthKey==="function"?localCurrentMonthKey():new Date().toISOString().slice(0,7));
+    return ($("month")&&$("month").value)||(typeof localCurrentMonthKey==="function"?localCurrentMonthKey():localMonthKey());
   }
 
   window.renderHomeHero = function(){
@@ -12340,7 +12649,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     return new Intl.NumberFormat("he-IL",{style:"currency",currency:"ILS",maximumFractionDigits:0}).format(Number(n||0));
   }
   function monthKey(){
-    return ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : new Date().toISOString().slice(0,7));
+    return ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : localMonthKey());
   }
   function shiftMonth(key, delta){
     if(typeof monthKeyShiftKey==="function") return monthKeyShiftKey(key, delta);
@@ -12726,7 +13035,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     return new Intl.NumberFormat("he-IL",{style:"currency",currency:"ILS",maximumFractionDigits:0}).format(Number(n||0));
   }
   function monthKey(){
-    return ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : new Date().toISOString().slice(0,7));
+    return ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : localMonthKey());
   }
   function escapeHtml(v){
     return String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
@@ -13313,7 +13622,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       if(scoreEl) scoreEl.textContent = "…";
       if(hintEl) hintEl.textContent = "מחשב המלצות…";
 
-      const mk = ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : new Date().toISOString().slice(0,7));
+      const mk = ($("month") && $("month").value) || (typeof localCurrentMonthKey==="function" ? localCurrentMonthKey() : localMonthKey());
       let tips = [];
       try{
         tips = (typeof buildCoachTips==="function") ? buildCoachTips(mk) : [];
@@ -14868,7 +15177,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     if(_rawSweepDone||!ready()) return;
     _rawSweepDone=true;
     try{
-      const cutoff=new Date(Date.now()-30*864e5).toISOString().slice(0,10);
+      const cutoff=localDateKey(new Date(Date.now()-30*864e5));
       // decided rows: raw is never needed again
       await supabaseClient.from("card_inbox").update({raw:null})
         .eq("user_id",cloudUserObj.id).neq("status","pending").not("raw","is",null);
