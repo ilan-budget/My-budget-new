@@ -2,7 +2,134 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>מנהל התקציב שלי – V4.2 Stable</title>
+<title>מנהל התקציב שלי – V4.3.2</title>
+<script>
+/* ===== Stage 1 hardening helpers (V4.3): escaping, incoming-state validation, Supabase URL validation ===== */
+window.escH=function(v){return String(v??"").replace(/[&<>"']/g,function(ch){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})};
+/* For a JS single-quoted string inside a double-quoted HTML attribute (inline handlers).
+   HTML entities are decoded before the handler JS runs, so &#39; would NOT protect the
+   string; backslash-escaping the quote/backslash does. */
+window.escA=function(v){return String(v??"").replace(/\\/g,"\\\\").replace(/'/g,"\\'").replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\r/g,"\\r").replace(/\n/g,"\\n").replace(/\u2028/g,"\\u2028").replace(/\u2029/g,"\\u2029")};
+/* encodeURIComponent leaves ' unescaped; handler arguments that get decodeURIComponent-ed need %27. */
+window.escEnc=function(v){return encodeURIComponent(String(v??"")).replace(/'/g,"%27")};
+window.isValidSupabaseUrl=function(u){
+  try{ var x=new URL(String(u||"").trim());
+    return x.protocol==="https:" && /^[a-z0-9-]+\.supabase\.co$/i.test(x.hostname);
+  }catch(e){ return false; }
+};
+/* Validate + clean a state object arriving from outside (backup file, cloud, history).
+   Returns a cleaned deep copy; throws an Error with a Hebrew message on a broken structure.
+   Unknown fields are preserved. The kupa secret is moved out of the state (see stage 1.3). */
+window.sanitizeBudgetState=function(input){
+  function fail(msg){ throw new Error("מבנה נתונים לא תקין: "+msg); }
+  if(!input || typeof input!=="object" || Array.isArray(input)) fail("הנתונים אינם אובייקט");
+  var nodes=0;
+  function clone(v,depth){
+    if(depth>40) fail("קינון עמוק מדי");
+    if(++nodes>3000000) fail("יותר מדי נתונים");
+    if(v===null) return null;
+    var t=typeof v;
+    if(t==="number"){ if(!Number.isFinite(v)) fail("מספר לא תקין"); return v; }
+    if(t==="string"||t==="boolean") return v;
+    if(Array.isArray(v)) return v.map(function(x){ return clone(x,depth+1); });
+    if(t==="object"){
+      var o={};
+      Object.keys(v).forEach(function(k){
+        if(k==="__proto__"||k==="constructor"||k==="prototype") return;
+        var cv=clone(v[k],depth+1);
+        if(cv!==undefined) o[k]=cv;
+      });
+      return o;
+    }
+    return undefined; /* functions/undefined/symbols are dropped */
+  }
+  var st=clone(input,0);
+  function isObj(v){ return !!v && typeof v==="object" && !Array.isArray(v); }
+  if(st.settings!==undefined && !isObj(st.settings)) fail("settings");
+  st.settings=st.settings||{};
+  if(st.settings.budgets!==undefined){
+    if(!isObj(st.settings.budgets)) fail("settings.budgets");
+    Object.keys(st.settings.budgets).forEach(function(k){
+      var n=Number(st.settings.budgets[k]);
+      if(!Number.isFinite(n)) fail("תקציב קטגוריה "+k);
+      st.settings.budgets[k]=n;
+    });
+  }
+  ["incomeTarget","savingTarget","safetyBuffer","expenseTarget"].forEach(function(k){
+    if(st.settings[k]!==undefined && st.settings[k]!==null){
+      var n=Number(st.settings[k]);
+      if(!Number.isFinite(n)) fail("settings."+k);
+      st.settings[k]=n;
+    }
+  });
+  var arrFields=["manual","spendee","recurring","expectedExpenses","funds","manualExceptions",
+                 "cardPlanned","imported","autoBackups","changeLog"];
+  arrFields.forEach(function(k){
+    if(st[k]!==undefined && !Array.isArray(st[k])) fail(k+" אינו מערך");
+  });
+  var objFields=["categoryOverrides","amountOverrides","txMeta","spendeeCorrections",
+                 "creditMatchRules","kibbutzRules","creditAuditRules","manualDeleted",
+                 "recDeleted","eduChecks"];
+  objFields.forEach(function(k){
+    if(st[k]!==undefined && st[k]!==null && !isObj(st[k])) fail(k+" אינו אובייקט");
+  });
+  if(st.alimony!==undefined && st.alimony!==null && !isObj(st.alimony)) fail("alimony");
+  if(st.creditCardAudit!==undefined && st.creditCardAudit!==null && !isObj(st.creditCardAudit)) fail("creditCardAudit");
+  var strFields=["id","name","category","note","type","source","date","dueDate","month",
+                 "provider","trackName","fundNumber","accountNumber","merchant","displayMerchant"];
+  var numFields=["amount","balance","monthlyDeposit","forecastAmount","actualAmount"];
+  ["manual","spendee","recurring","expectedExpenses","funds","manualExceptions","cardPlanned"].forEach(function(k){
+    (st[k]||[]).forEach(function(row,i){
+      if(!isObj(row)) fail(k+"["+i+"] אינו אובייקט");
+      strFields.forEach(function(f){
+        if(row[f]!==undefined && row[f]!==null){
+          if(typeof row[f]==="object") fail(k+"["+i+"]."+f);
+          row[f]=String(row[f]);
+        }
+      });
+      numFields.forEach(function(f){
+        if(row[f]!==undefined && row[f]!==null && row[f]!==""){
+          var n=Number(row[f]);
+          if(!Number.isFinite(n)) fail(k+"["+i+"]."+f+" אינו מספר");
+          row[f]=n;
+        }
+      });
+      ["date","dueDate"].forEach(function(f){
+        var d=row[f];
+        if(typeof d==="string" && d!=="" && !/^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(d)) fail(k+"["+i+"]."+f+" תאריך לא תקין");
+      });
+      if(typeof row.month==="string" && row.month!=="" && !/^\d{4}-\d{2}$/.test(row.month)) fail(k+"["+i+"].month לא תקין");
+      if(Array.isArray(row.history)) row.history.forEach(function(h,j){
+        if(!isObj(h)) fail(k+"["+i+"].history["+j+"]");
+        if(h.balance!==undefined && h.balance!==null && h.balance!==""){
+          var n=Number(h.balance);
+          if(!Number.isFinite(n)) fail(k+"["+i+"].history["+j+"].balance");
+          h.balance=n;
+        }
+        if(h.date!==undefined && h.date!==null){
+          if(typeof h.date==="object") fail(k+"["+i+"].history["+j+"].date");
+          h.date=String(h.date);
+          if(h.date!=="" && !/^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(h.date)) fail(k+"["+i+"].history["+j+"].date תאריך לא תקין");
+        }
+      });
+    });
+  });
+  /* Stage 1.3: the kupa connection code (contains a secret) must never live in the state,
+     which is synced to the cloud, exported in backups and kept in version history.
+     Migrate it to a dedicated localStorage key and scrub it from nested auto-backups. */
+  try{
+    var code=st.settings.kupaLink;
+    if(typeof code==="string" && code.trim() && typeof localStorage!=="undefined"){
+      if(!localStorage.getItem("budgetKupaLink")) localStorage.setItem("budgetKupaLink",code.trim());
+    }
+  }catch(e){}
+  delete st.settings.kupaLink;
+  (st.autoBackups||[]).forEach(function(snap){
+    try{ if(snap && snap.state && snap.state.settings) delete snap.state.settings.kupaLink; }catch(e){}
+  });
+  return st;
+};
+</script>
 <style id="app-styles">
 /* migrated style block 1 */
 
@@ -1703,7 +1830,7 @@ body{
 <style>html.qa-direct,html.qa-direct body{background:#5b4b8a!important}html.qa-direct body>*:not(.qa-keep){visibility:hidden!important}html.qa-direct #qaBack{background:#5b4b8a!important}</style>
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#5b4b8a">
-<meta name="app-version" content="V4.2 Stable">
+<meta name="app-version" content="V4.3.2">
 <meta name="build-stage" content="perf-boot-v1">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1916,10 +2043,11 @@ header{display:none!important}
 .income-month-pick.example{border-color:#c4b5f0;background:#f7f3ff}
 #monthlyPdfSheet{display:none}
 @media print{
-  body *{visibility:hidden!important}
-  #monthlyPdfSheet, #monthlyPdfSheet *{visibility:visible!important}
-  #monthlyPdfSheet{display:block!important;position:absolute;left:0;top:0;width:100%;padding:24px}
-  header, .navtabs, .bottom-nav, .modern-bottom-nav{display:none!important}
+  @page{margin:12mm}
+  body>*:not(#monthlyPdfSheet){display:none!important}
+  #monthlyPdfSheet{display:block!important;position:static!important;width:auto!important;padding:0!important;background:#fff!important;color:#111!important}
+  #monthlyPdfSheet table{width:100%;border-collapse:collapse}
+  #monthlyPdfSheet tr{break-inside:avoid}
 }
 
 /* === Auto budget tools === */
@@ -2278,6 +2406,7 @@ window.ensureXlsxLoaded=function(){
   window.__xlsxLoading=new Promise(function(resolve,reject){
     var s=document.createElement("script");
     s.src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+    s.integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw"; s.crossOrigin="anonymous";
     s.async=true;
     s.onload=function(){resolve(window.XLSX)};
     s.onerror=function(){window.__xlsxLoading=null;reject(new Error("טעינת ספריית XLSX נכשלה"))};
@@ -2296,6 +2425,7 @@ window.ensureExcelJsLoaded=function(){
   window.__exceljsLoading=new Promise(function(resolve,reject){
     var s=document.createElement("script");
     s.src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+    s.integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz"; s.crossOrigin="anonymous";
     s.async=true;
     s.onload=function(){resolve(window.ExcelJS)};
     s.onerror=function(){window.__exceljsLoading=null;reject(new Error("טעינת ספריית העיצוב לאקסל נכשלה"))};
@@ -3308,14 +3438,7 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
   </details>
  </div>
 
- <!-- Spendee import is retired (all entries are made in-app since Nov 2026). The card stays in the DOM, hidden, because other code references #csvFile / #importStatus; stored Spendee history is untouched. -->
- <div class="card" id="spendeeImportCard" style="display:none"><b>ייבוא מ־Spendee</b><div class="muted tiny" style="margin:6px 0 10px">קובץ CSV בלבד (לא Excel)</div>
- <div class="row" style="gap:8px;flex-wrap:wrap">
-   <label class="filebtn">ייבוא CSV מ־Spendee<input id="csvFile" type="file" accept=".csv,text/csv"></label>
-   <button id="undoSpendeeImportBtn" class="secondary" type="button" onclick="undoLastSpendeeImport()" disabled>↩ ביטול ייבוא Spendee אחרון</button>
- </div>
- <div id="importStatus" class="muted tiny" style="margin-top:8px">טרם יובא קובץ.</div>
- <div id="undoSpendeeStatus" class="muted tiny" style="margin-top:6px"></div></div>
+ <!-- Spendee import removed in V4.3.1; historical state.spendee data is kept and still counted. -->
  
 
  <div class="card" id="kibbutzImportCard">
@@ -3361,6 +3484,10 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
   <div><b>📊 ייצוא דוח Excel מלא</b><div class="muted tiny">עו"ש, עבר וניתוח, ביטוחים, קרנות ועוד</div></div>
   <button type="button" class="secondary" onclick="exportFullExcelReport()">ייצוא</button>
  </div>
+ <div class="card row between">
+  <div><b>🖨️ ייצוא סיכום חודש ל־PDF</b><div class="muted tiny">סיכום החודש הנבחר — הכנסות, הוצאות, תקציב מול בפועל וחריגות</div></div>
+  <button type="button" class="secondary" onclick="exportMonthlyPdf()">ייצוא PDF</button>
+ </div>
  <div class="card"><b>גיבוי ושחזור</b><div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="secondary" onclick="exportBackup()">גיבוי המערכת</button><button class="secondary" onclick="shareBackupToDrive()">📤 שתף בדרייב</button><label class="filebtn secondary">שחזור גיבוי<input id="backupFile" type="file" accept=".json,application/json"></label></div></div>
  <div class="card">
   <b>יעדים חודשיים</b>
@@ -3390,7 +3517,7 @@ html.bl-cover:not(.bl-locked) #blCover{display:flex}
   <button id="coachAskAiBtn" type="button" hidden></button>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous" defer></script>
 <script>
 const DEFAULTS={
  incomeTarget:18465,savingTarget:500,
@@ -3575,7 +3702,8 @@ async function initCloudClient(){
  // few days. It's a request, not a guarantee — the browser may still say no.
  try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
  updateCloudUI();
- const url=localStorage.getItem("budgetSupabaseUrl")||SUPABASE_DEFAULT_URL;
+ const storedUrl=localStorage.getItem("budgetSupabaseUrl");
+ const url=(storedUrl&&isValidSupabaseUrl(storedUrl))?storedUrl:SUPABASE_DEFAULT_URL;
  const key=localStorage.getItem("budgetSupabaseKey")||SUPABASE_DEFAULT_KEY||"";
  if(!key){
    setCloudStatus("נדרש Publishable Key כדי להפעיל סנכרון.","warn");
@@ -3604,6 +3732,7 @@ function saveCloudConfig(){
  const url=($("cloudUrl").value||"").trim();
  const key=($("cloudKey").value||"").trim();
  if(!url||!key){alert("יש להזין Project URL ו-Publishable Key");return}
+ if(!isValidSupabaseUrl(url)){alert("כתובת Supabase לא תקינה: נדרשת כתובת https של פרויקט Supabase (‎*.supabase.co). ההגדרה לא נשמרה.");return}
  localStorage.setItem("budgetSupabaseUrl",url);
  localStorage.setItem("budgetSupabaseKey",key);
  setCloudStatus("הגדרות החיבור נשמרו. מאתחל חיבור...","warn");
@@ -3802,7 +3931,8 @@ async function mergeWithCloud(row,depth){
   try{ if(typeof window.autoBackupBeforeImport==="function") window.autoBackupBeforeImport("before-merge"); }catch(e){}
   try{ localSnapshotOf(row.data,"cloud-before-merge"); }catch(e){}
   try{ histSnapshot("before-merge-cloud",row.data); }catch(e){}
-  const merged=mergeBudgetStates(state,row.data);
+  let remoteData; try{ remoteData=sanitizeBudgetState(row.data); }catch(e){ setCloudStatus("נתוני הענן אינם תקינים ולא הוחלו: "+e.message,"bad"); return; }
+  const merged=mergeBudgetStates(state,remoteData);
   const keep=state.autoBackups;
   cloudApplying=true; state=merged; if(keep) state.autoBackups=keep; saveStateToLocalStorage(); cloudApplying=false;
   cloudRowId=row.id||cloudRowId;
@@ -3854,7 +3984,8 @@ async function histRestore(id,mode){
   await histSnapshot("before-restore");
   try{ if(typeof window.autoBackupBeforeImport==="function") window.autoBackupBeforeImport("before-restore"); }catch(e){}
   const keep=state.autoBackups;
-  const next=mode==="merge"?mergeBudgetStates(state,r.data.data):JSON.parse(JSON.stringify(r.data.data));
+  let histData; try{ histData=sanitizeBudgetState(r.data.data); }catch(e){ alert("הגרסה השמורה אינה תקינה ולא שוחזרה: "+e.message); return; }
+  const next=mode==="merge"?mergeBudgetStates(state,histData):histData;
   state=next; if(keep) state.autoBackups=keep;
   save();
   try{ if(typeof invalidateAllTxCache==="function") invalidateAllTxCache(); buildMonths();buildAnnualYears();render();renderAnnual(); }catch(e){}
@@ -3878,7 +4009,7 @@ async function histOpenPicker(){
     if(!rows.length){ list.textContent="עדיין אין גרסאות שמורות. לחץ על 'שמור גרסה עכשיו'."; return; }
     list.innerHTML=rows.map(x=>{
       const sm=x.summary||{}, d=new Date(x.created_at);
-      return '<div style="border-top:1px solid #e7ebf1;padding:10px 0;display:flex;gap:8px;align-items:center"><div style="flex:1"><b>'+d.toLocaleDateString("he-IL")+" "+d.toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})+'</b><div class="muted tiny">'+(HIST_REASON[x.reason]||x.reason||"")+" · "+((sm.manual||0)+(sm.spendee||0))+" תנועות · "+(sm.recurring||0)+' חוזרות</div></div><button type="button" class="secondary" data-id="'+x.id+'" data-m="merge">מזג</button><button type="button" class="danger" data-id="'+x.id+'" data-m="replace">החלף</button></div>';
+      return '<div style="border-top:1px solid #e7ebf1;padding:10px 0;display:flex;gap:8px;align-items:center"><div style="flex:1"><b>'+d.toLocaleDateString("he-IL")+" "+d.toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})+'</b><div class="muted tiny">'+(HIST_REASON[x.reason]||escH(x.reason||""))+" · "+((sm.manual||0)+(sm.spendee||0))+" תנועות · "+(sm.recurring||0)+' חוזרות</div></div><button type="button" class="secondary" data-id="'+escH(x.id)+'" data-m="merge">מזג</button><button type="button" class="danger" data-id="'+escH(x.id)+'" data-m="replace">החלף</button></div>';
     }).join("");
   }
   list.onclick=e=>{ const b=e.target.closest("button[data-id]"); if(b) histRestore(b.dataset.id,b.dataset.m); };
@@ -4002,9 +4133,10 @@ async function downloadStateFromCloud(manual=false){
    return;
  }
  if(!row.data || typeof row.data!=="object"){setCloudStatus("הנתונים בענן אינם בפורמט תקין.","bad");return}
- if(!(await safeguardBeforeApplyingCloudState(row.data))) return;
+ let cloudData; try{ cloudData=sanitizeBudgetState(row.data); }catch(e){ setCloudStatus("הנתונים בענן אינם תקינים ולא הוחלו: "+e.message,"bad"); return; }
+ if(!(await safeguardBeforeApplyingCloudState(cloudData))) return;
  cloudApplying=true;
- state=row.data;
+ state=cloudData;
  saveStateToLocalStorage();
  cloudApplying=false;
  cloudRowId=row.id;
@@ -4064,9 +4196,10 @@ function subscribeCloudRealtime(){
       await mergeWithCloud({id:remote.id,data:remote.data,updated_at:remote.updated_at},0);
       return;
     }
-    if(!(await safeguardBeforeApplyingCloudState(remote.data))) return;
+    let remoteData; try{ remoteData=sanitizeBudgetState(remote.data); }catch(e){ setCloudStatus("עדכון ממכשיר אחר לא הוחל — נתונים לא תקינים: "+e.message,"bad"); return; }
+    if(!(await safeguardBeforeApplyingCloudState(remoteData))) return;
     cloudApplying=true;
-    state=remote.data;
+    state=remoteData;
     saveStateToLocalStorage();
     cloudApplying=false;
     cloudRowId=remote.id||cloudRowId;
@@ -4369,7 +4502,7 @@ function renderInsuranceDetail(){
 
  const list=$("insuranceExpenseList");
  list.innerHTML=tx.length?tx.map(x=>`<div class="insurance-expense-row">
-   <span class="date">${(x.date||"").slice(0,10)}</span>
+   <span class="date">${escH((x.date||"").slice(0,10))}</span>
    <span class="desc">${escapeHtml(insuranceDetailItemName(x,bucket)||x.category||"")}</span>
    <span class="amount">${fmt(expenseAmount(x))}</span>
  </div>`).join(""):'<div class="muted tiny">אין הוצאות בתקופה זו.</div>';
@@ -4399,7 +4532,7 @@ function insuranceYearOptions(){
  const cur=String(new Date().getFullYear());
  if(!years.includes(cur))years.unshift(cur);
  const prev=sel.value;
- sel.innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join("");
+ sel.innerHTML=years.map(y=>`<option value="${escH(y)}">${escH(y)}</option>`).join("");
  sel.value=years.includes(prev)?prev:(years.includes(cur)?cur:years[0]);
  const ms=$("insuranceMonth");
  if(ms&&!ms.dataset.initialized){
@@ -4536,7 +4669,7 @@ function updateFundBalance(id){
   else f.history.push({date,balance});
   save(); renderFundsPage();
 }
-function fundDateLabel(d){ try{ return new Intl.DateTimeFormat("he-IL").format(new Date(d+"T12:00:00")); }catch(e){ return d; } }
+function fundDateLabel(d){ try{ return new Intl.DateTimeFormat("he-IL").format(new Date(d+"T12:00:00")); }catch(e){ return escH(d); } }
 function fundDeltaHTML(delta,prev){
   if(delta==null) return '<span class="muted tiny">—</span>';
   if(Math.abs(delta)<0.005) return '<span class="muted tiny">ללא שינוי</span>';
@@ -4549,7 +4682,7 @@ function fundHistoryHTML(f){
   const body=rows.map((r,i)=>({r,prev:i?rows[i-1].balance:null})).reverse().map(({r,prev})=>{
     const delta=prev==null?null:Number(r.balance)-Number(prev);
     return `<tr><td>${fundDateLabel(r.date)}</td><td><b>${fmt(r.balance)}</b><div>${fundDeltaHTML(delta,prev)}</div></td>
-      <td style="white-space:nowrap;text-align:left"><button class="secondary" style="padding:2px 8px" onclick="editFundHistoryEntry('${f.id}','${r.date}')">✏️</button> <button class="secondary" style="padding:2px 8px" onclick="deleteFundHistoryEntry('${f.id}','${r.date}')">🗑</button></td></tr>`;
+      <td style="white-space:nowrap;text-align:left"><button class="secondary" style="padding:2px 8px" onclick="editFundHistoryEntry('${escA(f.id)}','${escA(r.date)}')">✏️</button> <button class="secondary" style="padding:2px 8px" onclick="deleteFundHistoryEntry('${escA(f.id)}','${escA(r.date)}')">🗑</button></td></tr>`;
   }).join("");
   const first=rows[0], last=rows[rows.length-1];
   const tot=rows.length>1?`<div class="muted tiny" style="margin:6px 0">מ-${fundDateLabel(first.date)} עד ${fundDateLabel(last.date)}: ${fundDeltaHTML(Number(last.balance)-Number(first.balance),Number(first.balance))}</div>`:"";
@@ -4626,7 +4759,7 @@ function renderFundsPage(){
   const breakdown=$("fundsTypeBreakdown");
   const typeKeysWithData=Object.keys(totalsByType).filter(k=>totalsByType[k]>0);
   breakdown.innerHTML=typeKeysWithData.length
-    ? typeKeysWithData.map(k=>`<div class="annual-card" role="button" tabindex="0" onclick="setFundTypeFilter('${k}')" style="cursor:pointer${window.__fundTypeFilter===k?";outline:2px solid var(--primary)":""}"><small>${fundTypeLabel(k)}</small><b>${fmt(totalsByType[k])}</b></div>`).join("")
+    ? typeKeysWithData.map(k=>`<div class="annual-card" role="button" tabindex="0" onclick="setFundTypeFilter('${escA(k)}')" style="cursor:pointer${window.__fundTypeFilter===k?";outline:2px solid var(--primary)":""}"><small>${fundTypeLabel(k)}</small><b>${fmt(totalsByType[k])}</b></div>`).join("")
       +(window.__fundTypeFilter?`<div class="annual-card" role="button" tabindex="0" onclick="setFundTypeFilter('')" style="cursor:pointer;display:flex;align-items:center;justify-content:center"><b style="font-size:15px">הצג הכל</b></div>`:"")
     : "";
 
@@ -4654,7 +4787,7 @@ function renderFundsPage(){
     return `<details class="card app-accordion">
       <summary style="display:flex;justify-content:space-between;align-items:center;gap:10px">
         <div>
-          <b>${g.provider||"ללא שם"} — ${fundTypeLabel(g.type)}</b>
+          <b>${escH(g.provider||"ללא שם")} — ${fundTypeLabel(g.type)}</b>
           <div class="muted tiny" style="font-weight:400">${g.items.length} חשבונות${g.fundNumber?` · מס' קופה ${escapeHtml(g.fundNumber)}`:""} · לחץ להרחבה</div>
         </div>
         <b style="font-size:19px;white-space:nowrap">${fmt(total)}</b>
@@ -4672,7 +4805,7 @@ function fundCardHTML(f,inGroup){
     const dateLabel=latest?new Intl.DateTimeFormat("he-IL").format(new Date(latest.date+"T12:00:00")):"—";
     const chart=fundGrowthChartHTML(f.history);
     const name=inGroup&&f.accountNumber?`חשבון ${escapeHtml(f.accountNumber)}`:`${escapeHtml(f.provider||"ללא שם")} — ${fundTypeLabel(f.type)}`;
-    return `<details class="card fund-card" ${window.__fundOpen.has(f.id)?"open":""} ontoggle="fundToggled('${f.id}',this)">
+    return `<details class="card fund-card" ${window.__fundOpen.has(f.id)?"open":""} ontoggle="fundToggled('${escA(f.id)}',this)">
       <summary style="display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer">
         <b>${name}</b><b style="font-size:19px;white-space:nowrap">${fmt(latest?latest.balance:0)}</b>
       </summary>
@@ -4684,9 +4817,9 @@ function fundCardHTML(f,inGroup){
         ${chart?`<div style="margin-top:12px">${chart}</div>`:`<div class="muted tiny" style="margin-top:10px">עדכן יתרה עוד פעם אחת לפחות כדי לראות גרף צמיחה.</div>`}
         ${fundHistoryHTML(f)}
         <div class="ux-att-actions" style="margin-top:12px">
-          <button class="secondary" onclick="updateFundBalance('${f.id}')">עדכן יתרה</button>
-          <button class="secondary" onclick="editFund('${f.id}')">ערוך פרטים</button>
-          <button class="secondary" onclick="deleteFund('${f.id}')">מחק</button>
+          <button class="secondary" onclick="updateFundBalance('${escA(f.id)}')">עדכן יתרה</button>
+          <button class="secondary" onclick="editFund('${escA(f.id)}')">ערוך פרטים</button>
+          <button class="secondary" onclick="deleteFund('${escA(f.id)}')">מחק</button>
         </div>
       </div>
     </details>`;
@@ -5005,7 +5138,7 @@ function renderFundImportReview(items,mode){
   if(!host) return;
   const existingOptionLabel=f=>{ const l=fundLatestEntry(f); return `${escapeHtml(f.provider||"ללא שם")} — ${fundTypeLabel(f.type)}${f.trackName?` · ${escapeHtml(f.trackName)}`:""}${f.accountNumber?` · חשבון ${escapeHtml(f.accountNumber)}`:" · ללא מס' חשבון"} · יתרה ${l?fmt(l.balance)+" ("+fundDateLabel(l.date)+")":"—"}`; };
   mode=mode||"add"; window.__fundImportMode=mode; window.__fiAdds={};
-  const existingOptionsFor=(item,m)=>state.funds.map(f=>`<option value="${f.id}" ${m&&m.id===f.id?"selected":""}>${existingOptionLabel(f)}</option>`).join("");
+  const existingOptionsFor=(item,m)=>state.funds.map(f=>`<option value="${escH(f.id)}" ${m&&m.id===f.id?"selected":""}>${existingOptionLabel(f)}</option>`).join("");
   host.innerHTML=`
     <div class="card">
       <div class="row between"><b>תוצאות מהמסמך — בדוק ואשר</b></div>
@@ -5060,8 +5193,8 @@ function renderFundImportReview(items,mode){
             <label>מספר חשבון<input class="fi-accnum" type="text" value="${escapeHtml(item.accountNumber||"")}"></label>
           </div>
           <div class="history-controls" style="margin-top:8px">
-            <label>יתרה<input class="fi-balance" type="number" value="${item.balance}"></label>
-            <label>תאריך${item.dateGuessed?' <span class="muted tiny">(לא נמצא במסמך — הושלם להיום, בדוק)</span>':""}<input class="fi-date" type="date" value="${item.date}" style="${item.dateGuessed?"border-color:var(--warn)":""}"></label>
+            <label>יתרה<input class="fi-balance" type="number" value="${escH(item.balance)}"></label>
+            <label>תאריך${item.dateGuessed?' <span class="muted tiny">(לא נמצא במסמך — הושלם להיום, בדוק)</span>':""}<input class="fi-date" type="date" value="${escH(item.date)}" style="${item.dateGuessed?"border-color:var(--warn)":""}"></label>
           </div>
           <label style="display:flex;align-items:center;gap:6px;margin-top:10px"><input type="checkbox" class="fi-include" checked> כלול בייבוא</label>
         </div>
@@ -5269,7 +5402,7 @@ function auditRuleForMerchant(merchant){
  return best;
 }
 function auditCandidateLabel(tx){
- if(!tx)return "";return `${(tx.date||"").slice(0,10)} · ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.note||tx.category||"ללא תיאור")}`;
+ if(!tx)return "";return `${escH((tx.date||"").slice(0,10))} · ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.note||tx.category||"ללא תיאור")}`;
 }
 function auditCandidatesForRow(row,days=5){
  return (state.spendee||[]).concat((state.manual||[]).filter(x=>x.source==="ידני")).filter(x=>(x.type||"").toLowerCase()==="expense")
@@ -5340,7 +5473,7 @@ function creditAuditCard(r,idx){
  if(!resolved&&possible.length){choices=`<div class="audit-actions"><select onchange="if(this.value)setCreditAuditMatch(${idx},this.value)"><option value="">בחר התאמה אפשרית באפליקציה…</option>${possible.map(tx=>`<option value="${escapeHtml(txKey(tx))}">${auditCandidateLabel(tx)}</option>`).join("")}</select></div>`}
  const reason=r.status==="ambiguous"?"נמצאו כמה התאמות אפשריות. בחר את העסקה הנכונה.":r.status==="unmatched"?"לא נמצאה התאמה ודאית באפליקציה.":r.status==="manual-reported"?"סומן ידנית כעסקה שכבר דווחה באפליקציה.":r.status==="ignored"?"סומן כעסקה שאינה שלך / אינה חלק מהבקרה.":"נמצאה התאמה באפליקציה.";
  return `<div class="credit-audit-question ${r.status==="ambiguous"?"credit-audit-ambiguous":""} ${resolved?"audit-resolved":""} ${r.status==="ignored"?"audit-ignored":""}">
- <div class="merchant">${escapeHtml(r.displayMerchant||"עסקת אשראי")}</div><div class="meta">${r.date} · ${fmt(r.amount)}</div>
+ <div class="merchant">${escapeHtml(r.displayMerchant||"עסקת אשראי")}</div><div class="meta">${escH(r.date)} · ${fmt(r.amount)}</div>
  ${r.learnedRule?'<span class="learned-badge">🧠 סיווג שנלמד</span>':""}${creditAuditExtraDetails(r)}${matchHtml}
  <div class="audit-category"><b>סיווג לבקרה:</b><select onchange="setCreditAuditCategory(${idx},this.value,true)">${auditCategoryOptions(r.auditCategory)}</select></div>
  ${choices}<div class="reason">${reason}</div>
@@ -5552,143 +5685,6 @@ function stableTxKey(x){
     : Number(x?.amount || 0);
   return [x?.date||"", norm(x?.type), rawAmt.toFixed(2), norm(x?.wallet), norm(x?.note)].join("|");
 }
-function isMonthlySummaryImport(out){
- if(!out.length)return false;
- const months=new Set(out.map(x=>x.date.slice(0,7)));
- const days=new Set(out.map(x=>x.date.slice(0,10)));
- const hints=out.some(x=>/summary|סיכום חודשי|overview|completion/i.test((x.note||"")+" "+(x.wallet||"")));
- // Our historical monthly files are category summaries: one month, normally one common date.
- return months.size===1 && (days.size===1 || hints);
-}
-function ingestCSV(text){
- // Auto-backup before any Spendee import (no prompt).
- try{ if(typeof autoBackupBeforeImport==="function") autoBackupBeforeImport("spendee-csv"); }catch(e){}
-
- const rows=parseCSV(text); if(rows.length<2)throw Error("קובץ ריק");
- // Snapshot the complete Spendee dataset BEFORE every import, so the import is reversible.
- state.undoLastSpendeeImport={
-   when:new Date().toISOString(),
-   spendee:JSON.parse(JSON.stringify(state.spendee||[])),
-   lastImport:state.lastImport?JSON.parse(JSON.stringify(state.lastImport)):null
- };
- const h=rows[0].map(x=>x.trim()); const ix=n=>h.indexOf(n);
- const req=["Date","Type","Category name","Amount"]; if(req.some(x=>ix(x)<0))throw Error("זה לא נראה כמו CSV של Spendee");
- let out=[];
- rows.slice(1).forEach(r=>{if(!r[ix("Date")])return;
-  const rawCategory=r[ix("Category name")]||"";
-  out.push({date:r[ix("Date")],wallet:r[ix("Wallet")]||"",type:r[ix("Type")]||"",
-  category:mapCat(rawCategory),spendeeCategory:rawCategory,
-  amount:Number(r[ix("Amount")]||0),currency:r[ix("Currency")]||"",note:r[ix("Note")]||"",source:"Spendee"})
- });
- const dates=out.map(x=>x.date.slice(0,10)).sort(); if(!dates.length)return;
- const lo=dates[0],hi=dates[dates.length-1];
- const touchedMonths=new Set(out.map(x=>x.date.slice(0,7)));
- const monthlySummary=isMonthlySummaryImport(out);
-
- // Auto-register any new expense category the import brings in, instead of leaving it
- // invisible with "ללא מסגרת מוגדרת" until it's added by hand. Budget starts at 0 (no
- // cap set), so it simply appears in Settings for Ilan to fill in if he wants one.
- let newCatsAdded=[];
- out.forEach(x=>{
-   if((x.type||"").toLowerCase()!=="expense") return;
-   const c=x.category;
-   const nc=norm(c);
-   if(!c || nc==="תכנית חיסכון" || nc==="חיסכון") return;
-   if(state.settings.budgets[c]===undefined){
-     state.settings.budgets[c]=0;
-     newCatsAdded.push(c);
-   }
- });
- const before=state.spendee.length;
- let removed=0;
-
- if(monthlySummary){
-  // A complete monthly category-summary file is authoritative for that month.
-  // Remove every older Spendee row in the month before inserting the replacement data.
-  state.spendee=state.spendee.filter(x=>{
-   const drop=touchedMonths.has(x.date.slice(0,7)); if(drop)removed++; return !drop;
-  });
- }else{
-  // Standard 30/90-day Spendee exports remain date-range based, but also remove old synthetic
-  // monthly-summary rows for months touched by the real transaction export.
-  state.spendee=state.spendee.filter(x=>{
-   const d=x.date.slice(0,10),m=x.date.slice(0,7);
-   const synthetic=/summary|סיכום חודשי|overview|completion/i.test((x.note||"")+" "+(x.wallet||""));
-   const drop=(d>=lo&&d<=hi) || (touchedMonths.has(m)&&synthetic);
-   if(drop)removed++; return !drop;
-  });
- }
-
- // De-duplicate the new file itself, then against whatever remains in the database.
- const unique=[]; const seenNew=new Set();
- out.forEach(x=>{const k=txKey(x);if(!seenNew.has(k)){seenNew.add(k);unique.push(x)}});
- const existingKeys=new Set(state.spendee.map(txKey));
- let skipped=0;
- out=unique.filter(x=>{const k=txKey(x);if(existingKeys.has(k)){skipped++;return false}existingKeys.add(k);return true});
-  // Transition period: skip Spendee rows that were already entered by hand in this app
-  // (same day, type, category and amount), matched one-to-one so identical purchases stay separate.
-  let manualMatched=0;
-  {
-    const pool=new Map();
-    (state.manual||[]).forEach(m=>{
-      if(m.source!=="ידני") return;
-      const d=String(m.date||"").slice(0,10); if(d<lo||d>hi) return;
-      const k=[d,String(m.type||"").toLowerCase(),norm(mapCat(m.category||"")),Math.abs(Number(m.amount||0)).toFixed(2)].join("|");
-      pool.set(k,(pool.get(k)||0)+1);
-    });
-    out=out.filter(x=>{
-      const k=[String(x.date).slice(0,10),String(x.type||"").toLowerCase(),norm(x.category),Math.abs(Number(x.amount||0)).toFixed(2)].join("|");
-      const c=pool.get(k)||0;
-      if(c>0){pool.set(k,c-1);manualMatched++;return false}
-      return true;
-    });
-  }
- state.spendee=state.spendee.concat(out);
- state.lastImport={when:new Date().toISOString(),lo,hi,count:out.length,removed,skipped,mode:monthlySummary?"monthly-replace":"range-replace",newCategories:newCatsAdded};
- save();buildMonths();render();
- if($("importStatus")) $("importStatus").textContent=`ייבוא הושלם: ${out.length} תנועות נוספו, ${removed} רשומות ישנות הוחלפו${skipped?`, ${skipped} כפילויות דולגו`:""}${manualMatched?`, ${manualMatched} דולגו כי כבר הוזנו ידנית באפליקציה`:""}${newCatsAdded.length?`, ${newCatsAdded.length} קטגוריות חדשות נוספו אוטומטית (${newCatsAdded.join(", ")})`:""}.`;
-}
-
-function updateUndoSpendeeButton(){
- const btn=$("undoSpendeeImportBtn");
- if(!btn)return;
- const canUndo=!!(state.undoLastSpendeeImport && Array.isArray(state.undoLastSpendeeImport.spendee));
- btn.disabled=!canUndo;
- btn.style.opacity=canUndo?"1":".55";
- if($("undoSpendeeStatus")){
-   $("undoSpendeeStatus").textContent=canUndo
-     ? "ניתן לבטל את ייבוא Spendee האחרון ולהחזיר את הנתונים למצב שלפניו."
-     : "אין כרגע ייבוא Spendee שניתן לבטל.";
- }
-}
-
-function undoLastSpendeeImport(){
- const snap=state.undoLastSpendeeImport;
- if(!snap || !Array.isArray(snap.spendee)){
-   alert("אין גיבוי של מצב Spendee מלפני הייבוא האחרון. הכפתור יוכל לבטל ייבואים שיבוצעו מעכשיו והלאה.");
-   return;
- }
- if(!confirm("לבטל את ייבוא Spendee האחרון ולהחזיר את כל נתוני Spendee למצב שלפניו?"))return;
-
- const currentImport=state.lastImport?JSON.parse(JSON.stringify(state.lastImport)):null;
- state.spendee=JSON.parse(JSON.stringify(snap.spendee));
- state.lastImport=snap.lastImport?JSON.parse(JSON.stringify(snap.lastImport)):null;
- state.undoLastSpendeeImport=null;
- state.lastUndoSpendeeImport={
-   when:new Date().toISOString(),
-   undoneImport:currentImport
- };
-
- save();
- buildMonths();
- render();
- updateUndoSpendeeButton();
-
- if($("importStatus")){
-   $("importStatus").textContent="ייבוא Spendee האחרון בוטל. הנתונים הוחזרו למצב שלפני הייבוא.";
- }
-}
-
 function txMonth(x){return x.date.slice(0,7)}
 
 function hasSplitKibbutzForMonth(monthKey){
@@ -5809,7 +5805,7 @@ function allTx(){
 }
 function buildMonths(){
  const s=new Set(allTx().flatMap(x=>[txMonth(x),budgetMonth(x)])); let d=new Date(); for(let i=-4;i<=6;i++){let x=new Date(d.getFullYear(),d.getMonth()+i,1);s.add(x.toISOString().slice(0,7))}
- const old=$("month").value; $("month").innerHTML=[...s].sort().reverse().map(m=>`<option value="${m}">${new Intl.DateTimeFormat("he-IL",{month:"long",year:"numeric"}).format(new Date(m+"-01T12:00:00"))}</option>`).join("");
+ const old=$("month").value; $("month").innerHTML=[...s].sort().reverse().map(m=>`<option value="${escH(m)}">${new Intl.DateTimeFormat("he-IL",{month:"long",year:"numeric"}).format(new Date(m+"-01T12:00:00"))}</option>`).join("");
  if(old&&s.has(old))$("month").value=old; else $("month").value=new Date().toISOString().slice(0,7)
 }
 function expenseAmount(x){return x.type.toLowerCase()=="expense"?Math.abs(x.amount):0}
@@ -6379,13 +6375,13 @@ function rc47RenderHistoryLearning(){
  list.innerHTML=arr.slice(0,10).map(x=>`
    <div class="rc47-learn-row">
      <div class="rc47-learn-main">
-       <b>${x.category}</b>
+       <b>${escH(x.category)}</b>
        <small>תחזית לחודש מלא: ${fmt(x.amount)} · הופיעה ב־${x.monthsSeen}/${RC47_LEARN_LOOKBACK} חודשים</small>
      </div>
      <span class="rc47-confidence ${x.confidence>=75?"high":"mid"}">${x.confidence}% ביטחון</span>
      ${x.already
        ?'<span class="rc47-learn-added">✓ כבר נוסף לצפוי</span>'
-       :`<button class="secondary tx-action" onclick="rc47AcceptSuggestion('${encodeURIComponent(x.category)}')">הוסף כצפוי</button>`}
+       :`<button class="secondary tx-action" onclick="rc47AcceptSuggestion('${escEnc(x.category)}')">הוסף כצפוי</button>`}
    </div>`).join("");
 }
 function rc47LearnedMetaText(e){
@@ -6479,7 +6475,7 @@ function openTxEditor(encodedStableKey){
   if(displayed.amountOverridden) flags.push('<b style="color:#5b4b8a">סכום ידני</b>');
   if(displayed.fixedHealth) flags.push('<span style="color:#9d174d">סיווג אוטומטי: קופ״ח קבוע</span>');
   if(displayed.creditCardCorrected) flags.push('<span style="color:#315f9f">תוקן מאשראי</span>');
-  const sub = `${(displayed.date||tx.date||"").slice(0,10)} · ${fmt(dispAmt)} · ${escapeHtml(displayed.note||tx.note||tx.category||"")}`;
+  const sub = `${escH((displayed.date||tx.date||"").slice(0,10))} · ${fmt(dispAmt)} · ${escapeHtml(displayed.note||tx.note||tx.category||"")}`;
   $("txEditSub").innerHTML = sub + (flags.length ? " · " + flags.join(" · ") : "");
   const sel = $("txEditCategory");
   const cats = availableTxCategories(currentCat);
@@ -6623,7 +6619,7 @@ function rc473LearnedExpectedRow(e){
  return `<div class="expected-row rc473-learned">
    <div class="rc473-head">
      <div>
-       <div class="rc473-title">${e.name}</div>
+       <div class="rc473-title">${escH(e.name)}</div>
        <div class="rc473-sub">${current?"תחזית דינמית לחודש הנוכחי":"תחזית לחודש מלא"} · מבוסס על ${months} חודשים</div>
      </div>
      <span class="rc473-confidence">${confidence}% ביטחון</span>
@@ -6653,20 +6649,20 @@ function rc473LearnedExpectedRow(e){
      :""}
 
    <div class="rc473-actions">
-     <button class="secondary tx-action" onclick="editExpected('${e.id}')">ערוך</button>
-     <button class="danger tx-action" onclick="deleteExpected('${e.id}')">מחק</button>
+     <button class="secondary tx-action" onclick="editExpected('${escA(e.id)}')">ערוך</button>
+     <button class="danger tx-action" onclick="deleteExpected('${escA(e.id)}')">מחק</button>
    </div>
  </div>`;
 }
 function rc473RegularExpectedRow(e){
  return `<div class="expected-row">
    <div>
-     <b>${e.name}</b>
-     <div class="tiny muted">${e.dueDate||e.month} · ${classLabel(e.class)}${e.keyword?` · זיהוי: ${e.keyword}`:""}${kibbutzExpectedMetaText(e)}${augustKibbutzExpectedMetaText(e)}</div>
+     <b>${escH(e.name)}</b>
+     <div class="tiny muted">${escH(e.dueDate||e.month)} · ${classLabel(e.class)}${e.keyword?` · זיהוי: ${escH(e.keyword)}`:""}${kibbutzExpectedMetaText(e)}${augustKibbutzExpectedMetaText(e)}</div>
    </div>
    <b>${fmt(e.amount)}</b>
    <span class="pill">${e.paid?(e.matchedTxKey?"✓ זוהה באפליקציה":"✓ שולם"):"טרם שולם"}</span>
-   <span><button class="secondary tx-action" onclick="toggleExpected('${e.id}')">${e.paid?"החזר לצפוי":"סמן שולם"}</button> <button class="danger tx-action" onclick="deleteExpected('${e.id}')">מחק</button></span>
+   <span><button class="secondary tx-action" onclick="toggleExpected('${escA(e.id)}')">${e.paid?"החזר לצפוי":"סמן שולם"}</button> <button class="danger tx-action" onclick="deleteExpected('${escA(e.id)}')">מחק</button></span>
  </div>`;
 }
 
@@ -6706,12 +6702,12 @@ function renderExpectedDashboard(){
    return;
  }
  list.innerHTML=arr.map(e=>`<div class="item ${e.paid?"paid":""}">
-   <div><b>${e.name}</b>${e.dueDate?`<small>${e.dueDate}${kibbutzExpectedMetaText(e)}${augustKibbutzExpectedMetaText(e)}${rc47LearnedMetaText(e)}</small>`:""}</div>
+   <div><b>${escH(e.name)}</b>${e.dueDate?`<small>${escH(e.dueDate)}${kibbutzExpectedMetaText(e)}${augustKibbutzExpectedMetaText(e)}${rc47LearnedMetaText(e)}</small>`:""}</div>
    <b>${fmt(e.amount)}</b>
    <div class="actions">
-     <button class="secondary tx-action" onclick="toggleExpected('${e.id}')">${e.paid?"החזר לצפוי":"סמן שולם"}</button>
-     <button class="secondary tx-action" onclick="editExpected('${e.id}')">ערוך</button>
-     <button class="danger tx-action" onclick="deleteExpected('${e.id}')">מחק</button>
+     <button class="secondary tx-action" onclick="toggleExpected('${escA(e.id)}')">${e.paid?"החזר לצפוי":"סמן שולם"}</button>
+     <button class="secondary tx-action" onclick="editExpected('${escA(e.id)}')">ערוך</button>
+     <button class="danger tx-action" onclick="deleteExpected('${escA(e.id)}')">מחק</button>
    </div>
  </div>`).join("");
 }
@@ -6796,11 +6792,11 @@ function renderExceptionDashboard(){
    return;
  }
  list.innerHTML=arr.map(e=>`<div class="item">
-   <div><b>${e.name}</b>${e.date?`<small>${e.date}</small>`:""}</div>
+   <div><b>${escH(e.name)}</b>${e.date?`<small>${escH(e.date)}</small>`:""}</div>
    <b>${fmt(e.amount)}</b>
    <div class="actions">
-     <button class="secondary tx-action" onclick="editManualException('${e.id}')">ערוך</button>
-     <button class="danger tx-action" onclick="deleteManualException('${e.id}')">מחק</button>
+     <button class="secondary tx-action" onclick="editManualException('${escA(e.id)}')">ערוך</button>
+     <button class="danger tx-action" onclick="deleteManualException('${escA(e.id)}')">מחק</button>
    </div>
  </div>`).join("");
 }
@@ -6885,9 +6881,9 @@ function v4Analysis(m,tx,bud,income,spendForBudget,savings,expected,days,isCur){
    const projected=isCur?ss/elapsed:ss;
 
    if(pace>=1){
-     att.push({sev:"bad",score:4+(pace-1),html:`<b>🔴 ${c} — חריגה מהמסגרת</b><div class="tiny">${fmt(ss)} מתוך ${fmt(b)}.</div>`});
+     att.push({sev:"bad",score:4+(pace-1),html:`<b>🔴 ${escH(c)} — חריגה מהמסגרת</b><div class="tiny">${fmt(ss)} מתוך ${fmt(b)}.</div>`});
    }else if(isCur&&projected>Number(b)*1.08){
-     att.push({sev:"warn",score:3+(projected/b-1),html:`<b>🟠 ${c} — קצב גבוה</b><div class="tiny">בקצב הנוכחי צפויה הוצאה של כ־${fmt(projected)} מול מסגרת ${fmt(b)}.</div>`});
+     att.push({sev:"warn",score:3+(projected/b-1),html:`<b>🟠 ${escH(c)} — קצב גבוה</b><div class="tiny">בקצב הנוכחי צפויה הוצאה של כ־${fmt(projected)} מול מסגרת ${fmt(b)}.</div>`});
    }
 
    // Compare projected/current behavior with the previous 3 months.
@@ -6895,7 +6891,7 @@ function v4Analysis(m,tx,bud,income,spendForBudget,savings,expected,days,isCur){
    const compareValue=isCur?projected:ss;
    if(hist>0 && compareValue>hist*1.25 && compareValue-hist>=150){
      const pct=Math.round((compareValue/hist-1)*100);
-     att.push({sev:"warn",score:2.4+(pct/100),html:`<b>🟠 ${c} — גבוה מהרגיל</b><div class="tiny">הקצב הנוכחי גבוה בכ־${pct}% מהממוצע של עד 3 החודשים הקודמים (${fmt(hist)}).</div>`});
+     att.push({sev:"warn",score:2.4+(pct/100),html:`<b>🟠 ${escH(c)} — גבוה מהרגיל</b><div class="tiny">הקצב הנוכחי גבוה בכ־${pct}% מהממוצע של עד 3 החודשים הקודמים (${fmt(hist)}).</div>`});
    }
  });
 
@@ -6908,7 +6904,7 @@ function v4Analysis(m,tx,bud,income,spendForBudget,savings,expected,days,isCur){
  const suggested=expenseTx.filter(x=>!txMeta(x).confirmed).map(x=>({x,s:suggestExpenseClass(x,expenseTx)})).filter(o=>o.s).sort((a,b)=>expenseAmount(b.x)-expenseAmount(a.x));
  if(suggested.length){
    const o=suggested[0];
-   att.push({sev:"info",score:1.6,html:`<b>💡 הוצאה שכדאי לסווג</b><div class="tiny">${o.x.category}: ${fmt(expenseAmount(o.x))}. המערכת מציעה ${classLabel(o.s.class)} (${o.s.reason}).</div>`});
+   att.push({sev:"info",score:1.6,html:`<b>💡 הוצאה שכדאי לסווג</b><div class="tiny">${escH(o.x.category)}: ${fmt(expenseAmount(o.x))}. המערכת מציעה ${classLabel(o.s.class)} (${o.s.reason}).</div>`});
  }
  att.sort((a,b)=>b.score-a.score); $("attentionList").innerHTML=att.length?att.slice(0,5).map(a=>`<div class="attention-item ${a.sev}">${a.html}</div>`).join(""):'<div class="attention-item"><b>✓ אין כרגע מוקד חריג שדורש תשומת לב.</b></div>';
  const status=att.some(a=>a.sev==="bad")?"דורש התאמה":att.some(a=>a.sev==="warn")?"דורש תשומת לב קלה":"נראה מאוזן";
@@ -7087,7 +7083,7 @@ function renderIncomeLookbackControls(monthKey){
       ? `שכר ק.ש.ר/עירייה: מלא (${lag.present}/${lag.total})`
       : `שכר ק.ש.ר/עירייה: חסר (${lag.present}/${lag.total})`;
     return `<label class="income-month-pick ${on?"":"excluded"} ${isEx?"example":""}">
-      <input type="checkbox" ${on?"checked":""} onchange="toggleIncomeMonthExclusion('${m}', this.checked)">
+      <input type="checkbox" ${on?"checked":""} onchange="toggleIncomeMonthExclusion('${escA(m)}', this.checked)">
       <span class="pick-main"><b>${isEx?'<span class="income-example-badge">דוגמה</span>':''}${monthLabelHe(m)}</b><small>${lagNote}</small></span>
     </label>`;
   }).join("");
@@ -7505,7 +7501,7 @@ function render(){
    ? `תחזית מפורטת: קבועות/מחויבויות <b>${fmt(fixedProjected)}</b> · משתנות לפי קצב <b>${fmt(variableProjected)}</b> · עתודה להוצאות מאוחרות <b>${fmt(reservedDelayed)}</b> · סה"כ צפוי <b>${fmt(projected)}</b>.`
    : "";
  $("riskCats").innerHTML = risk.length
-   ? `<b>קטגוריות שעלולות לחרוג:</b> ` + risk.sort((a,b)=>b.over-a.over).slice(0,5).map(r=>`${r.c} (+${fmt(r.over)})`).join(" · ")
+   ? `<b>קטגוריות שעלולות לחרוג:</b> ` + risk.sort((a,b)=>b.over-a.over).slice(0,5).map(r=>`${escH(r.c)} (+${fmt(r.over)})`).join(" · ")
    : `<span class="muted">אין כרגע קטגוריה משתנה עם תחזית חריגה משמעותית.</span>`;
  if($("pendingInfo")) $("pendingInfo").innerHTML = `השיוך לחודש נקבע לפי תאריך התנועה.`;
 
@@ -7543,9 +7539,7 @@ function render(){
    </div>`;
  }).join("") : '<div class="muted">אין הכנסות בחודש זה.</div>';
  let legacy=tx.filter(x=>norm(x.category)=="הוצאות קיבוץ").reduce((a,x)=>a+expenseAmount(x),0);$("legacyBox").classList.toggle("hidden",!legacy);$("legacyAmount").textContent=legacy?`סה"כ בחודש: ${fmt(legacy)}`:"";
- $("tbody").innerHTML=tx.sort((a,b)=>b.date.localeCompare(a.date)).map(x=>{const exp=(x.type||"").toLowerCase()==="expense",meta=exp?txMeta(x):{};let cls="—";if(exp){if(meta.split){const p=meta.split;cls=`מפוצלת: שוטף ${fmt(p.regular||0)}, תקופתי ${fmt(p.periodic||0)}, חריג ${fmt(p.exceptional||0)}`}else cls=classLabel(expenseClass(x));const sug=!meta.confirmed?suggestExpenseClass(x,tx):null;if(sug)cls+=` · 💡 מוצע: ${classLabel(sug.class)}`}const sk=encodeURIComponent(stableTxKey(x));const action=`<div class="tx-action-row"><button class="secondary tx-action" type="button" onclick="openTxEditor('${sk}')">ערוך</button>${exp?`<button class="secondary tx-action" type="button" onclick="classifyTx('${encodeURIComponent(txKey(x))}')">סיווג</button>`:""}</div>`;return `<tr><td>${x.date.slice(0,10)}</td><td>${budgetMonth(x)}</td><td>${exp?"הוצאה":"הכנסה"}</td><td>${escapeHtml(x.category)}${x.categoryOverridden||x.amountOverridden?' <span class="pill">ידני</span>':x.fixedHealth?' <span class="fixed-health-badge">קבוע</span>':""}</td><td>${escapeHtml(x.note||"")}</td><td>${fmt(Math.abs(x.amount))}</td><td>${cls}</td><td>${escapeHtml(x.source||"")}</td><td>${action}</td></tr>`}).join("")||'<tr><td colspan="9">אין תנועות בחודש זה</td></tr>';$("count").textContent=tx.length+" תנועות";
- if(state.lastImport && $("importStatus"))$("importStatus").textContent=`ייבוא אחרון: ${state.lastImport.count} תנועות, ${state.lastImport.lo} עד ${state.lastImport.hi}`;
- updateUndoSpendeeButton();
+ $("tbody").innerHTML=tx.sort((a,b)=>b.date.localeCompare(a.date)).map(x=>{const exp=(x.type||"").toLowerCase()==="expense",meta=exp?txMeta(x):{};let cls="—";if(exp){if(meta.split){const p=meta.split;cls=`מפוצלת: שוטף ${fmt(p.regular||0)}, תקופתי ${fmt(p.periodic||0)}, חריג ${fmt(p.exceptional||0)}`}else cls=classLabel(expenseClass(x));const sug=!meta.confirmed?suggestExpenseClass(x,tx):null;if(sug)cls+=` · 💡 מוצע: ${classLabel(sug.class)}`}const sk=escEnc(stableTxKey(x));const action=`<div class="tx-action-row"><button class="secondary tx-action" type="button" onclick="openTxEditor('${escA(sk)}')">ערוך</button>${exp?`<button class="secondary tx-action" type="button" onclick="classifyTx('${escEnc(txKey(x))}')">סיווג</button>`:""}</div>`;return `<tr><td>${escH(String(x.date||"").slice(0,10))}</td><td>${escH(budgetMonth(x))}</td><td>${exp?"הוצאה":"הכנסה"}</td><td>${escapeHtml(x.category)}${x.categoryOverridden||x.amountOverridden?' <span class="pill">ידני</span>':x.fixedHealth?' <span class="fixed-health-badge">קבוע</span>':""}</td><td>${escapeHtml(x.note||"")}</td><td>${fmt(Math.abs(x.amount))}</td><td>${cls}</td><td>${escapeHtml(x.source||"")}</td><td>${action}</td></tr>`}).join("")||'<tr><td colspan="9">אין תנועות בחודש זה</td></tr>';$("count").textContent=tx.length+" תנועות";
  // RC43 final synchronization: one forecast engine, one end-of-month answer.
  renderRc41MonthEndForecast(m);
  if(typeof window.__updateModernDashboard==="function"){
@@ -7558,7 +7552,7 @@ function buildAnnualYears(){
  years.add(2025); years.add(2026);
  years.add(String(new Date().getFullYear()));
  const sel=$("annualYear"), old=sel.value;
- sel.innerHTML=[...years].sort().reverse().map(y=>`<option value="${y}">${y}</option>`).join("");
+ sel.innerHTML=[...years].sort().reverse().map(y=>`<option value="${escH(y)}">${escH(y)}</option>`).join("");
  if(old&&years.has(old)) sel.value=old; else sel.value=String(new Date().getFullYear());
 }
 function monthHeb(monthKey){
@@ -7617,7 +7611,7 @@ function renderAnnual(){
  const topCatsMax=Math.max(1,...topCats.map(x=>x[1]));
  if($("annualTopCats")) $("annualTopCats").innerHTML=topCats.length?topCats.map(([c,v])=>`
    <div class="history-cat-row">
-     <div class="category-edit-head"><div class="category-edit-title-wrap"><b>${c}</b></div></div>
+     <div class="category-edit-head"><div class="category-edit-title-wrap"><b>${escH(c)}</b></div></div>
      <div class="history-cat-bar"><i style="width:${Math.max(3,v/topCatsMax*100)}%"></i></div>
      <b>${fmt(v)}</b>
    </div>`).join(""):`<div class="history-empty">אין הוצאות בשנה זו</div>`;
@@ -7626,9 +7620,9 @@ function renderAnnual(){
  $("annualBarChart").innerHTML=`
   <div class="year-bars">${rows.map(r=>{
     const ih=Math.round(r.income/max*210), eh=Math.round(r.expenses/max*210);
-    return `<div class="month-bar" title="${r.label}: הכנסות ${fmt(r.income)} · הוצאות ${fmt(r.expenses)}">
+    return `<div class="month-bar" title="${escH(r.label)}: הכנסות ${fmt(r.income)} · הוצאות ${fmt(r.expenses)}">
       <div class="bar-pair"><div class="bar income" style="height:${ih}px"></div><div class="bar expense" style="height:${eh}px"></div></div>
-      <div class="month-label">${r.label}</div>
+      <div class="month-label">${escH(r.label)}</div>
     </div>`
   }).join("")}</div>
   <div class="bar-legend"><span><i class="legend-dot income"></i>הכנסות</span><span><i class="legend-dot expense"></i>הוצאות</span></div>`;
@@ -7700,7 +7694,7 @@ function saveMonthlyGoals(){
  save();render();
 }
 function budgetCatIcon(name){
- const ci=state&&state.settings&&state.settings.catIcons&&state.settings.catIcons[name]; if(ci) return ci;
+ const ci=state&&state.settings&&state.settings.catIcons&&state.settings.catIcons[name]; if(ci) return escH(ci);
  const n=norm(name);
  if(/קיבוץ/.test(n)) return "🏘️";
  if(/שכירות|שכר דירה|דיור/.test(n)) return "🏠";
@@ -7735,10 +7729,10 @@ function renderBudgetCategoryList(){
  const cats=Object.keys(state.settings.budgets).sort((a,b)=>a.localeCompare(b,"he"));
  host.innerHTML=cats.map(c=>{
    const ic=budgetCatIcon(c);
-   const sk=encodeURIComponent(c);
+   const sk=escEnc(c);
    return `<div class="budget-cat-row">
-     <button type="button" class="budget-cat-del" title="מחיקת קטגוריה" onclick="deleteBudgetCategory('${sk}')">🗑️</button>
-     <button type="button" class="budget-cat-edit" title="עריכת מסגרת" onclick="editBudgetCategoryAmount('${sk}')">✏️</button>
+     <button type="button" class="budget-cat-del" title="מחיקת קטגוריה" onclick="deleteBudgetCategory('${escA(sk)}')">🗑️</button>
+     <button type="button" class="budget-cat-edit" title="עריכת מסגרת" onclick="editBudgetCategoryAmount('${escA(sk)}')">✏️</button>
      <span class="budget-cat-text">
        <b class="budget-cat-name">${escapeHtml(c)}</b>
        <small class="budget-cat-frame">מסגרת ${fmt(state.settings.budgets[c])}</small>
@@ -7968,8 +7962,6 @@ async function exportFullExcelReport(){
 }
 window.exportFullExcelReport=exportFullExcelReport;
 
-$("csvFile").onchange=e=>{let f=e.target.files[0];if(!f)return;if(!f.name.toLowerCase().endsWith(".csv")){alert("יש לייצא מ־Spendee קובץ CSV. קובץ Excel ‏(.xlsx) אינו נתמך בייבוא זה.");e.target.value="";return}let r=new FileReader();r.onload=()=>{try{ingestCSV(r.result)}catch(err){alert("לא ניתן לייבא את הקובץ: "+err.message)}};r.readAsText(f,"UTF-8")}
-setTimeout(updateUndoSpendeeButton,0);
 
 $("creditAuditFile").onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
@@ -8022,7 +8014,8 @@ function loadPdfJs(){
  return new Promise((res,rej)=>{
    const s=document.createElement("script");
    s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-   s.onload=()=>{pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";res()};
+   s.integrity="sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e"; s.crossOrigin="anonymous";
+   s.onload=()=>{/* workerSrc has no SRI mechanism; version is pinned (3.11.174). */ pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";res()};
    s.onerror=()=>rej(Error("טעינת קורא ה-PDF נכשלה (נדרש חיבור לאינטרנט)"));
    document.head.appendChild(s);
  });
@@ -8096,7 +8089,7 @@ function renderKibbutzInvoicePreview(inv){
      <select data-kib="${i}" style="min-width:150px"><option value="">בחר קטגוריה…</option><option value="__skip__"${sel==="__skip__"?" selected":""}>⛔ לא לספור (מדווח באפליקציה)</option>${cats.map(c=>`<option value="${kibEsc(c)}"${c===sel?" selected":""}>${kibEsc(c)}</option>`).join("")}</select>
    </div>`;
  }).join("");
- $("kibbutzInvoicePreview").innerHTML=`<div style="margin-top:10px"><b>${inv.kind||"חשבונית"} מתאריך ${inv.iso.split("-").reverse().join("/")}</b> · ${inv.items.length} שורות · ₪${sum.toFixed(2)}</div>${warn}${rowsHtml}
+ $("kibbutzInvoicePreview").innerHTML=`<div style="margin-top:10px"><b>${escH(inv.kind||"חשבונית")} מתאריך ${escH(inv.iso.split("-").reverse().join("/"))}</b> · ${inv.items.length} שורות · ₪${sum.toFixed(2)}</div>${warn}${rowsHtml}
    <div id="kibInvSum" class="muted tiny" style="margin-top:8px"></div><div class="kib-bar"><div id="kibInvMsg" class="kib-msg" style="display:none"></div><button type="button" id="kibInvApply" class="kib-main">✓ הוסף לתנועות</button><div class="kib-sub"><button type="button" class="secondary" id="kibInvRules">שמור כללים בלבד</button><button type="button" class="secondary" id="kibInvCancel">ביטול</button></div></div>`;
  $("kibInvCancel").onclick=()=>{_kibInv=null;$("kibbutzInvoicePreview").innerHTML=""};
  $("kibInvApply").onclick=applyKibbutzInvoice;
@@ -8327,7 +8320,7 @@ setInterval(kibRefreshStatus,3000); setTimeout(kibRefreshStatus,1500);
  function drawRecList(){
    const list=Array.isArray(state.recurring)?state.recurring:[];
    q("qaRecBox").querySelector("summary").textContent="🔁 הוצאות חוזרות"+(list.length?` (${list.length})`:"");
-   q("qaRecList").innerHTML=list.length?list.map(r=>`<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1"><b>${kibEsc(r.category)}</b>${(Array.isArray(r.hetziRecIds)&&r.hetziRecIds.length)?' <span class="hzrec" title="הסכום מגיע מחצי חצי">↻ <i>חצי חצי</i></span>':''}${r.kupaLink?' <span class="hzrec" title="הסכום מתעדכן מהקופה">↻ <i>הקופה</i></span>':''} · ₪${Number(r.amount).toFixed(2)}<div class="muted tiny">ב־${r.day} לחודש${r.note?" · "+kibEsc(r.note):""}</div></div><button type="button" class="danger" data-rid="${kibEsc(r.id)}">הפסק</button></div>`).join(""):'<div class="muted tiny" style="padding:8px 0">אין הוצאות חוזרות.</div>';
+   q("qaRecList").innerHTML=list.length?list.map(r=>`<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1"><b>${kibEsc(r.category)}</b>${(Array.isArray(r.hetziRecIds)&&r.hetziRecIds.length)?' <span class="hzrec" title="הסכום מגיע מחצי חצי">↻ <i>חצי חצי</i></span>':''}${r.kupaLink?' <span class="hzrec" title="הסכום מתעדכן מהקופה">↻ <i>הקופה</i></span>':''} · ₪${Number(r.amount).toFixed(2)}<div class="muted tiny">ב־${escH(r.day)} לחודש${r.note?" · "+kibEsc(r.note):""}</div></div><button type="button" class="danger" data-rid="${kibEsc(r.id)}">הפסק</button></div>`).join(""):'<div class="muted tiny" style="padding:8px 0">אין הוצאות חוזרות.</div>';
  }
  function setEditUi(on,spendee){
    q("qaTitle").style.display=on?"block":"none";
@@ -8624,8 +8617,8 @@ try{ if(document.documentElement.classList.contains("qa-direct")){ var __fb=docu
 
 $("backupFile").onchange=e=>{let f=e.target.files[0];if(!f)return;let r=new FileReader();r.onload=()=>{try{
  let restored=JSON.parse(r.result);
- if(restored.state && !restored.settings) restored=restored.state;
- if(!restored || typeof restored!=="object") throw new Error("מבנה קובץ לא תקין");
+ if(restored && restored.state && !restored.settings) restored=restored.state;
+ restored=sanitizeBudgetState(restored);
  restored.settings=restored.settings||{};
  restored.settings.budgets={...DEFAULTS.budgets,...(restored.settings.budgets||{})};
  restored.settings.incomeTarget=Number(restored.settings.incomeTarget??DEFAULTS.incomeTarget);
@@ -8659,7 +8652,7 @@ function init(){
  buildMonths();
  showFinanceView("expenses");
  if($("mdate")) $("mdate").value=new Date().toISOString().slice(0,10);
- if($("mcat")) $("mcat").innerHTML=Object.keys(state.settings.budgets||{}).map(x=>`<option>${x}</option>`).join("");
+ if($("mcat")) $("mcat").innerHTML=Object.keys(state.settings.budgets||{}).map(x=>`<option value="${escH(x)}">${escH(x)}</option>`).join("");
  if(typeof render==="function") render();
  if(typeof window.__updateModernDashboard==="function") window.__updateModernDashboard();
 
@@ -8883,7 +8876,7 @@ if ("serviceWorker" in navigator) {
     const years=new Set((typeof allTx==="function"?allTx():[]).map(x=>(x.date||"").slice(0,4)).filter(Boolean));
     years.add("2025"); years.add("2026"); years.add(String(new Date().getFullYear()));
     const yearSel=$id("historyMonthYear");
-    yearSel.innerHTML=[...years].sort().reverse().map(y=>`<option value="${y}">${y}</option>`).join("");
+    yearSel.innerHTML=[...years].sort().reverse().map(y=>`<option value="${escH(y)}">${escH(y)}</option>`).join("");
 
     const monthSel=$id("historyMonthSelect");
     monthSel.innerHTML=Array.from({length:12},(_,i)=>{
@@ -9088,9 +9081,9 @@ if ("serviceWorker" in navigator) {
     }
 
     return {
-      html:top.map(i=>`<div class="history-insight ${i.type}">
-        <b>${i.type==="up"?"▲":i.type==="down"?"▼":"•"} ${i.text}</b>
-        <small>${i.detail}</small>
+      html:top.map(i=>`<div class="history-insight ${escH(i.type)}">
+        <b>${i.type==="up"?"▲":i.type==="down"?"▼":"•"} ${escH(i.text)}</b>
+        <small>${escH(i.detail)}</small>
       </div>`).join(""),
       summary:`<span class="history-insight-pill">הוצאות החודש: ${fmtLocal(currentTotal)}</span>
                <span class="history-insight-pill">ממוצע 3 חודשים: ${fmtLocal(avgTotal)}</span>`
@@ -9150,7 +9143,7 @@ if ("serviceWorker" in navigator) {
       const pct=value/total*100;
       return `<div class="rc36-cat-row">
         <span class="rc36-cat-dot" style="background:${rc36Palette[i%rc36Palette.length]}"></span>
-        <span class="rc36-cat-name" title="${name}">${name}</span>
+        <span class="rc36-cat-name" title="${escH(name)}">${escH(name)}</span>
         <span class="rc36-cat-value"><b>${fmtLocal(value)}</b><small>${pct.toFixed(1)}%</small></span>
       </div>`;
     }).join("");
@@ -9291,10 +9284,6 @@ if ("serviceWorker" in navigator) {
     },350);
   });
 
-  // Re-apply after imports/restores that rebuild the month selector.
-  document.addEventListener("change",e=>{
-    if(e.target && e.target.id==="csvFile") setTimeout(forceCurrentMonth,800);
-  });
 })();
 </script>
 
@@ -9466,7 +9455,7 @@ if ("serviceWorker" in navigator) {
     const sub=note&&note!==cat?note:"";
     let isRec=false; try{ isRec=!!(sk&&window.__recSet&&window.__recSet.has(decodeURIComponent(sk))); }catch(e){ isRec=!!(sk&&window.__recSet&&window.__recSet.has(sk)); }
     let isHz=false; try{ isHz=!!(sk&&typeof window.hzLinkedKeySet==="function"&&window.hzLinkedKeySet().has(decodeURIComponent(sk))); }catch(e){}
-    return `<div class="qrow"${sk?` onclick="openTxEditor('${sk}')" role="button" tabindex="0"`:""}>
+    return `<div class="qrow"${sk?` onclick="openTxEditor('${escA(sk)}')" role="button" tabindex="0"`:""}>
       <span class="qicon" style="background:${bg}">${icon}</span>
       <div class="qmain"><b dir="auto">${escapeHtml(cat)}${isHz?' <span class="hzrec" title="קבועה משויכת לחצי חצי">↻ <i>חצי חצי</i></span>':(isRec?' <span class="qrec" title="הוצאה חוזרת">🔁</span>':'')}</b>${sub?`<small dir="auto">${escapeHtml(sub)}</small>`:""}</div>
       <span class="qamt${isIncome?" qin":""}" dir="ltr">₪ ${isIncome?"+":"-"}${escapeHtml(num)}</span>
@@ -9499,7 +9488,7 @@ if ("serviceWorker" in navigator) {
       const icon=typeof budgetCatIcon==="function"?budgetCatIcon(r.cat):"🏷️";
       const bg=typeof categoryChipColor==="function"?categoryChipColor(r.cat):"#f3f1fa";
       const gk=r.date.slice(0,7)+"|"+r.cat;
-      return `<div class="qkgrp${window.__qkOpen.has(gk)?" open":""}"><div class="qrow qkhead" onclick="qkToggle(this,'${escapeHtml(gk).replace(/'/g,"&#39;")}')" role="button" tabindex="0">
+      return `<div class="qkgrp${window.__qkOpen.has(gk)?" open":""}"><div class="qrow qkhead" onclick="qkToggle(this,'${escA(gk)}')" role="button" tabindex="0">
         <span class="qicon" style="background:${bg}">${icon}</span>
         <div class="qmain"><b dir="auto">${escapeHtml(r.cat)} <span class="qkchev">›</span></b><small>${b.length} פריטים</small></div>
         <span class="qamt" dir="ltr">₪ -${total.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>
@@ -9760,7 +9749,7 @@ if ("serviceWorker" in navigator) {
         incomeCats.add(x.category);
       }
     });
-    const opt=(type,name)=>`<option value="${type}:::${String(name).replace(/"/g,"&quot;")}">${name}</option>`;
+    const opt=(type,name)=>`<option value="${escH(type+":::"+name)}">${escH(name)}</option>`;
     sel.innerHTML = `<option value="">כללי</option>`
       + (expenseCats.size?`<optgroup label="הוצאות">${[...expenseCats].sort().map(c=>opt("expense",c)).join("")}</optgroup>`:"")
       + (incomeCats.size?`<optgroup label="הכנסות">${[...incomeCats].sort().map(c=>opt("income",c)).join("")}</optgroup>`:"");
@@ -9848,10 +9837,10 @@ if ("serviceWorker" in navigator) {
       const dl=d.slice(8,10)+"/"+d.slice(5,7)+(isYear?"/"+d.slice(2,4):"");
       const v=isInc?incomeAmount(x):expenseAmount(x);
       const note=(x.note||"").trim();
-      const sk=typeof stableTxKey==="function"?encodeURIComponent(stableTxKey(x)):"";
+      const sk=typeof stableTxKey==="function"?escEnc(stableTxKey(x)):"";
       let isRec=false; try{ isRec=recStableKeys().has(stableTxKey(x)); }catch(e){}
       let isHz=false; try{ isHz=typeof window.hzLinkedKeySet==="function"&&window.hzLinkedKeySet().has(stableTxKey(x)); }catch(e){}
-      return `<div class="rc35-tx-item"${sk?` data-sk="${sk}"`:""}><span class="d">${dl}</span><span class="n" dir="auto">${isHz?'<span class="hzrec" title="קבועה משויכת לחצי חצי">↻</span> ':(isRec?"🔁 ":"")}${escapeHtml(note||category.name)}</span><b>${fmt(v)}</b></div>`;
+      return `<div class="rc35-tx-item"${sk?` data-sk="${escH(sk)}"`:""}><span class="d">${escH(dl)}</span><span class="n" dir="auto">${isHz?'<span class="hzrec" title="קבועה משויכת לחצי חצי">↻</span> ':(isRec?"🔁 ":"")}${escapeHtml(note||category.name)}</span><b>${fmt(v)}</b></div>`;
     }).join("");
     if(!isYear && !isInc){
       const p=(state.expectedExpenses||[]).find(e=>e.autoKibbutz===true && e.month===key && e.kibbutzCategory===category.name && !e.paid);
@@ -9889,7 +9878,7 @@ if ("serviceWorker" in navigator) {
       }
       if(!category) return `<div class="rc35-detail-row${i%2?" alt":""}"><span class="rc35-detail-label">${rc35Label(r.key)}</span>${valueHtml}</div>`;
       const open=window.__rc35Open;
-      return `<div class="rc35-detail-row rc35-click${i%2?" alt":""}" data-pk="${r.key}" role="button" tabindex="0"><span class="rc35-detail-label"><span class="rc35-chev">${open.has(r.key)?"▾":"◂"}</span> ${rc35Label(r.key)}</span>${valueHtml}</div><div class="rc35-tx-box" data-box="${r.key}"${open.has(r.key)?"":" hidden"}>${open.has(r.key)?rc35TxListHtml(r.key,category):""}</div>`;
+      return `<div class="rc35-detail-row rc35-click${i%2?" alt":""}" data-pk="${escH(r.key)}" role="button" tabindex="0"><span class="rc35-detail-label"><span class="rc35-chev">${open.has(r.key)?"▾":"◂"}</span> ${rc35Label(r.key)}</span>${valueHtml}</div><div class="rc35-tx-box" data-box="${escH(r.key)}"${open.has(r.key)?"":" hidden"}>${open.has(r.key)?rc35TxListHtml(r.key,category):""}</div>`;
     }).join("");
     const legendHtml = category ? "" : `<div class="rc35-detail-legend"><span><i class="rc32-dot income"></i>הכנסות</span><span><i class="rc32-dot expense"></i>הוצאות</span></div>`;
     host.innerHTML=`${legendHtml}<div class="rc35-detail-list">${lines}</div>`;
@@ -9982,7 +9971,7 @@ if ("serviceWorker" in navigator) {
       const isIncomeCat=category.type==="income";
       const values=rows.map(r=>isIncomeCat?r.income:r.expenses);
       const max=Math.max(0,...values);
-      if(legendEl) legendEl.innerHTML=`<span><i class="rc32-dot ${isIncomeCat?"income":"expense"}"></i>${category.name}</span>`;
+      if(legendEl) legendEl.innerHTML=`<span><i class="rc32-dot ${isIncomeCat?"income":"expense"}"></i>${escH(category.name)}</span>`;
       if(!max){
         target.innerHTML='<div class="rc32-empty">אין עדיין נתונים להצגת השוואה עבור הקטגוריה הזו.</div>';
         return;
@@ -9990,7 +9979,7 @@ if ("serviceWorker" in navigator) {
       target.innerHTML=`<div class="rc32-chart" style="grid-template-columns:repeat(${rows.length},minmax(56px,1fr));min-width:${Math.max(620,rows.length*70)}px">${rows.map((r,i)=>{
         const v=values[i];
         const h=Math.max(v?4:0,Math.round(v/max*210));
-        return `<div class="rc32-month" data-key="${r.key}" title="${rc35Label(r.key)} · ${category.name} ${v}">
+        return `<div class="rc32-month" data-key="${escH(r.key)}" title="${escH(rc35Label(r.key))} · ${escH(category.name)} ${escH(v)}">
           <div class="rc32-bars">
             <div class="rc32-bar-wrap">
               <div class="rc32-bar ${isIncomeCat?"income":"expense"}" style="height:${h}px">
@@ -10019,7 +10008,7 @@ if ("serviceWorker" in navigator) {
         const eh=Math.max(r.expenses?4:0,Math.round(r.expenses/max*210));
         const showIncome=rc35ChartMode==="income"||rc35ChartMode==="both";
         const showExpenses=rc35ChartMode==="expenses"||rc35ChartMode==="both";
-        return `<div class="rc32-month ${selected===r.key?"rc35-selected":""}" data-key="${r.key}" title="${rc35Label(r.key)} · הכנסות ${r.income} · הוצאות ${r.expenses}">
+        return `<div class="rc32-month ${selected===r.key?"rc35-selected":""}" data-key="${escH(r.key)}" title="${escH(rc35Label(r.key))} · הכנסות ${escH(r.income)} · הוצאות ${escH(r.expenses)}">
           <div class="rc32-bars">
             <div class="rc32-bar-wrap">
               <div class="rc32-bar income ${showIncome?"":"rc35-muted"}" style="height:${showIncome?ih:Math.max(2,ih)}px">
@@ -10070,9 +10059,6 @@ if ("serviceWorker" in navigator) {
   });
   document.addEventListener("click",e=>{
     if(e.target?.id==="annualTab") setTimeout(refresh,80);
-  });
-  document.addEventListener("change",e=>{
-    if(e.target?.id==="csvFile") setTimeout(renderTopChart,900);
   });
   window.addEventListener("focus",()=>setTimeout(renderTopChart,100));
 })();
@@ -10424,11 +10410,11 @@ if ("serviceWorker" in navigator) {
     if(!arr.length)return '<div class="muted tiny">לא נמצאו עסקאות מתאימות לחיפוש.</div>';
     return arr.map(tx=>{
       const gap=expenseAmount(tx)-row.amount;
-      const encoded=encodeURIComponent(txKey(tx));
+      const encoded=escEnc(txKey(tx));
       return `<div class="credit-candidate">
         <div class="candidate-main">
           <div class="candidate-title">${escapeHtml(tx.note||tx.category||"ללא תיאור")}</div>
-          <div class="candidate-meta">${(tx.date||"").slice(0,10)} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>
+          <div class="candidate-meta">${escH((tx.date||"").slice(0,10))} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>
           <div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div>
         </div>
         <button type="button" onclick="chooseCreditCandidate(${idx},'${encoded}')">בחר</button>
@@ -10542,7 +10528,7 @@ if ("serviceWorker" in navigator) {
 
     return `<div class="credit-audit-question ${r.status==="ambiguous"?"credit-audit-ambiguous":""} ${resolved?"audit-resolved":""} ${r.status==="ignored"?"audit-ignored":""}">
       <div class="merchant">${escapeHtml(r.displayMerchant||"עסקת אשראי")}</div>
-      <div class="meta">${r.date} · אשראי ${fmt(r.amount)}${r.sourceSheet?` · ${escapeHtml(r.sourceSheet)}`:""}</div>
+      <div class="meta">${escH(r.date)} · אשראי ${fmt(r.amount)}${r.sourceSheet?` · ${escapeHtml(r.sourceSheet)}`:""}</div>
       ${r.learnedRule?'<span class="learned-badge">🧠 סיווג שנלמד</span>':""}
       ${creditAuditExtraDetails(r)}${matchHtml}${creditComparisonHtml(r,idx)}
       <div class="audit-category"><b>סיווג לבקרה:</b>
@@ -10789,7 +10775,7 @@ creditManualCandidates=(idx,q="",allMode=false)=>pool(idx,q,allMode).map(x=>x.tx
 creditCandidateRowsHtml=function(idx,q="",allMode=false){
  const row=state.creditCardAudit?.rows?.[idx];if(!row)return"";const arr=pool(idx,q,allMode);
  if(!arr.length)return'<div class="muted tiny">לא נמצאו עסקאות. אפשר לבחור „כל העסקאות”.</div>';
- return arr.map(({tx,related})=>{const gap=expenseAmount(tx)-row.amount,enc=encodeURIComponent(txKey(tx));return `<div class="credit-candidate ${related?"related":""}"><div class="candidate-main"><div class="candidate-title">${escapeHtml(tx.note||tx.category||"ללא תיאור")}</div><div class="candidate-meta">${(tx.date||"").slice(0,10)} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>${related?`<span class="credit-related-badge">קשור לסיווג ${escapeHtml(row.auditCategory||"")}</span>`:""}<div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div></div><button type="button" onclick="chooseCreditCandidate(${idx},'${enc}')">בחר</button></div>`}).join("");
+ return arr.map(({tx,related})=>{const gap=expenseAmount(tx)-row.amount,enc=escEnc(txKey(tx));return `<div class="credit-candidate ${related?"related":""}"><div class="candidate-main"><div class="candidate-title">${escapeHtml(tx.note||tx.category||"ללא תיאור")}</div><div class="candidate-meta">${escH((tx.date||"").slice(0,10))} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>${related?`<span class="credit-related-badge">קשור לסיווג ${escapeHtml(row.auditCategory||"")}</span>`:""}<div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div></div><button type="button" onclick="chooseCreditCandidate(${idx},'${enc}')">בחר</button></div>`}).join("");
 };
 toggleCreditFinder=function(idx){const el=$(`creditFinder_${idx}`);if(!el)return;el.classList.toggle("hidden");if(!el.classList.contains("hidden")){const b=$(`creditFinderResults_${idx}`);if(b)b.innerHTML=creditCandidateRowsHtml(idx,"",false)}};
 filterCreditFinder=function(idx,v){const b=$(`creditFinderResults_${idx}`);if(b)b.innerHTML=creditCandidateRowsHtml(idx,v,false)};
@@ -10864,11 +10850,11 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
      return `<div class="muted tiny" style="margin-bottom:6px">נמצאו ${arr.length} עסקאות להצגה</div>`+
        arr.map(({tx,related})=>{
          const gap=expenseAmount(tx)-Number(row.amount||0);
-         const enc=encodeURIComponent(txKey(tx));
+         const enc=escEnc(txKey(tx));
          return `<div class="credit-candidate ${related?"related":""}">
            <div class="candidate-main">
              <div class="candidate-title">${escapeHtml(tx.note||tx.category||"ללא תיאור")}</div>
-             <div class="candidate-meta">${(tx.date||"").slice(0,10)} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>
+             <div class="candidate-meta">${escH((tx.date||"").slice(0,10))} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>
              ${related?`<span class="credit-related-badge">קשור לסיווג ${escapeHtml(row.auditCategory||"")}</span>`:""}
              <div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div>
            </div>
@@ -10991,11 +10977,11 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       return `<div class="muted tiny" style="margin-bottom:6px">נמצאו ${arr.length} עסקאות להצגה</div>`+
       arr.map(({tx,related})=>{
         const gap=expenseAmount(tx)-Number(row.amount||0);
-        const enc=encodeURIComponent(txKey(tx));
+        const enc=escEnc(txKey(tx));
         return `<div class="credit-candidate ${related?"related":""}">
           <div class="candidate-main">
             <div class="candidate-title">${escapeHtml(tx.note||tx.category||"ללא תיאור")}</div>
-            <div class="candidate-meta">${(tx.date||"").slice(0,10)} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>
+            <div class="candidate-meta">${escH((tx.date||"").slice(0,10))} · באפליקציה ${fmt(expenseAmount(tx))} · ${escapeHtml(tx.category||"")}</div>
             ${related?`<span class="credit-related-badge">קשור לסיווג ${escapeHtml(row.auditCategory||"")}</span>`:""}
             <div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div>
           </div>
@@ -11101,12 +11087,12 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
    if(!arr.length)return'<div class="muted tiny">לא נמצאו עסקאות באפליקציה.</div>';
    return `<div class="muted tiny" style="margin-bottom:6px">נמצאו ${arr.length} עסקאות להצגה</div>`+
    arr.map(({tx,related})=>{
-     const gap=expenseAmount(tx)-Number(row.amount||0),enc=encodeURIComponent(txKey(tx));
+     const gap=expenseAmount(tx)-Number(row.amount||0),enc=escEnc(txKey(tx));
      const src=alpha15SourceCategory(tx),mapped=mapCat(src);
      return `<div class="credit-candidate ${related?"related":""}">
        <div class="candidate-main">
          <div class="candidate-title">${escapeHtml(tx.note||src||tx.category||"ללא תיאור")}</div>
-         <div class="candidate-meta">${(tx.date||"").slice(0,10)} · באפליקציה ${fmt(expenseAmount(tx))}</div>
+         <div class="candidate-meta">${escH((tx.date||"").slice(0,10))} · באפליקציה ${fmt(expenseAmount(tx))}</div>
          <div class="spendee-source-line">קטגוריית Spendee: <b>${escapeHtml(src||"—")}</b>${mapped&&mapped!==src?` · באפליקציה: ${escapeHtml(mapped)}`:""}</div>
          ${related?`<span class="credit-related-badge">קשור לסיווג ${escapeHtml(row.auditCategory||"")}</span>`:""}
          <div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div>
@@ -11259,12 +11245,12 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       return `<div class="muted tiny" style="margin-bottom:6px">נמצאו ${arr.length} עסקאות להצגה</div>`+
       arr.map(({tx,related})=>{
         const gap=expenseAmount(tx)-Number(row.amount||0);
-        const enc=encodeURIComponent(txKey(tx));
+        const enc=escEnc(txKey(tx));
         const src=norm(tx.spendeeCategory||tx.category||"");
         return `<div class="credit-candidate ${related?"related":""}">
           <div class="candidate-main">
             <div class="candidate-title">${escapeHtml(tx.note||src||"ללא תיאור")}</div>
-            <div class="candidate-meta">${(tx.date||"").slice(0,10)} · ${fmt(expenseAmount(tx))}</div>
+            <div class="candidate-meta">${escH((tx.date||"").slice(0,10))} · ${fmt(expenseAmount(tx))}</div>
             <div class="spendee-source-line">קטגוריה: <b>${escapeHtml(src||"—")}</b></div>
             ${related?`<span class="credit-related-badge">קשור לסיווג ${escapeHtml(row.auditCategory||"")}</span>`:""}
             <div class="candidate-gap">פער מול האשראי: ${gap>=0?"+":""}${fmt(gap)}</div>
@@ -11516,9 +11502,9 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       const icon=it.sev==="bad"?"🔴":(it.sev==="warn"?"🟠":"🔵");
       let actions="";
       if(it.quickPayId){
-        actions=`<div class="ux-att-actions"><button type="button" class="secondary" data-pay="${it.quickPayId}">סמן שולם</button></div>`;
+        actions=`<div class="ux-att-actions"><button type="button" class="secondary" data-pay="${escH(it.quickPayId)}">סמן שולם</button></div>`;
       }
-      div.innerHTML=`<span class="sev">${icon}</span><span class="body"><b>${it.title}</b><small>${it.sub||""}</small>${actions}</span>`;
+      div.innerHTML=`<span class="sev">${icon}</span><span class="body"><b>${escH(it.title)}</b><small>${escH(it.sub||"")}</small>${actions}</span>`;
       div.addEventListener("click", (ev)=>{
         const btn=ev.target.closest("button[data-pay]");
         if(btn){
@@ -11830,7 +11816,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       if(!list.length){ alert("אין גיבוי אוטומטי לשחזור."); return; }
       const snap=list[0];
       if(!confirm("לשחזר את הגיבוי האוטומטי מ-"+new Date(snap.when).toLocaleString("he-IL")+"?")) return;
-      state=snap.state;
+      state=sanitizeBudgetState(snap.state);
       if(typeof saveStateToLocalStorage==="function") saveStateToLocalStorage();
       else localStorage.setItem("budgetV36", JSON.stringify(state));
       location.reload();
@@ -11876,7 +11862,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         byCat[c]=(byCat[c]||0)+(typeof expenseAmount==="function"?expenseAmount(x):Math.abs(Number(x.amount||0)));
       });
       const top=Object.entries(byCat).sort((a,b)=>b[1]-a[1]).slice(0,3)
-        .map(([c,v])=>`${c}: ${fmtN(v)}`).join(" · ") || "אין הוצאות עדיין";
+        .map(([c,v])=>`${escH(c)}: ${fmtN(v)}`).join(" · ") || "אין הוצאות עדיין";
       const over = weeklyAllow>0 && spent>weeklyAllow;
       body.innerHTML = `
         <div class="row"><span>הוצאות מתחילת השבוע (${daysDone} ימים)</span><b class="${over?"bad":"ok"}">${fmtN(spent)}</b></div>
@@ -11912,7 +11898,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         const c=typeof mapCat==="function"?mapCat(x.category):x.category;
         byCat[c]=(byCat[c]||0)+(typeof expenseAmount==="function"?expenseAmount(x):Math.abs(Number(x.amount||0)));
       });
-      const catRows=Object.entries(byCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${c}</td><td style="text-align:left">${fmtN(v)}</td></tr>`).join("");
+      const catRows=Object.entries(byCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${escH(c)}</td><td style="text-align:left">${fmtN(v)}</td></tr>`).join("");
 
       // Budget vs actual per category
       const budgets=(state.settings&&state.settings.budgets)||{};
@@ -11943,8 +11929,9 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
 
       const sheet=$("monthlyPdfSheet");
       if(!sheet) return;
+      if(sheet.parentElement!==document.body) document.body.appendChild(sheet);
       sheet.innerHTML = `
-        <h1 style="margin:0 0 8px;font-size:22px">סיכום חודש — ${label}</h1>
+        <h1 style="margin:0 0 8px;font-size:22px">סיכום חודש — ${escH(label)}</h1>
         <p style="color:#555;margin:0 0 16px">מנהל התקציב שלי · נוצר ${new Date().toLocaleString("he-IL")}</p>
 
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
@@ -12285,9 +12272,9 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         if(B<=0) return;
         const s = spent[c]||0;
         if(s > B){
-          alerts.push({sev:"bad", t:`חריגה ב«${c}»: ${fmtN(s)} מתוך ${fmtN(B)} (+${fmtN(s-B)})`});
+          alerts.push({sev:"bad", t:`חריגה ב«${escH(c)}»: ${fmtN(s)} מתוך ${fmtN(B)} (+${fmtN(s-B)})`});
         } else if(s >= B*0.8){
-          alerts.push({sev:"warn", t:`«${c}» ב־${Math.round(s/B*100)}% מהמסגרת (${fmtN(s)}/${fmtN(B)})`});
+          alerts.push({sev:"warn", t:`«${escH(c)}» ב־${Math.round(s/B*100)}% מהמסגרת (${fmtN(s)}/${fmtN(B)})`});
         }
       });
       alerts.sort((a,b)=> (a.sev==="bad"?0:1)-(b.sev==="bad"?0:1));
@@ -12395,7 +12382,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       card.className="at-card warn";
       el.innerHTML = "<ul>" + suggestions.slice(0,6).map(s=>{
         const arrow = s.dir==="up" ? "↑" : "↓";
-        return `<li>«${s.c}»: ${fmtN(s.B)} → <b>${fmtN(s.sug)}</b> ${arrow} (ממוצע ~${fmtN(s.avg)})</li>`;
+        return `<li>«${escH(s.c)}»: ${fmtN(s.B)} → <b>${fmtN(s.sug)}</b> ${arrow} (ממוצע ~${fmtN(s.avg)})</li>`;
       }).join("") + "</ul><div class=\"muted-line\">הצעה בלבד — לא משנה את ההגדרות אוטומטית.</div>";
     }catch(e){ el.textContent="שגיאה בהצעת מסגרות"; console.error(e); }
   }
@@ -12446,7 +12433,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       const missing = recurring.filter(r=>!alreadyExpected(r));
       el.innerHTML = "<ul>" + recurring.slice(0,6).map(r=>{
         const flag = alreadyExpected(r) ? " (כבר בצפויות)" : "";
-        return `<li>«${r.label}» · ${fmtN(r.amt)} · ${r.months.size} חודשים · ${r.c}${flag}</li>`;
+        return `<li>«${escH(r.label)}» · ${fmtN(r.amt)} · ${r.months.size} חודשים · ${escH(r.c)}${flag}</li>`;
       }).join("") + "</ul>";
 
       if(missing.length){
@@ -12512,7 +12499,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         }
       });
       const top = Object.entries(byCat).sort((a,b)=>b[1]-a[1]).slice(0,3)
-        .map(([c,v])=>`${c} ${fmtN(v)}`).join(" · ");
+        .map(([c,v])=>`${escH(c)} ${fmtN(v)}`).join(" · ");
       const diff = weekExp - prevExp;
       card.className = "at-card " + (diff>200?"warn": diff<-200?"good":"");
       el.innerHTML =
@@ -13225,9 +13212,9 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
           const esc = (v)=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
           list.innerHTML = tips.map((t,i)=>{
             let actions = "";
-            if(t.quickPayId) actions += `<button type="button" class="secondary" data-pay="${t.quickPayId}">סמן שולם</button>`;
+            if(t.quickPayId) actions += `<button type="button" class="secondary" data-pay="${escH(t.quickPayId)}">סמן שולם</button>`;
             if(t.actionLabel) actions += `<button type="button" data-act="${i}">${esc(t.actionLabel)}</button>`;
-            return `<div class="coach-tip sev-${t.sev||"info"}">
+            return `<div class="coach-tip sev-${escH(t.sev||"info")}">
               <div class="tip-top">
                 <span class="tip-icon">${icon[t.sev]||"💡"}</span>
                 <div class="tip-body"><b>${esc(t.title)}</b><small>${esc(t.body||"")}</small></div>
@@ -13950,7 +13937,9 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     try{ const o=JSON.parse(atob(c.slice(6))); if(o&&o.u&&o.k&&o.s) return o; }catch(e){}
     return null;
   }
-  const link=()=>parseCode(sett().kupaLink);
+  const KUPA_LS="budgetKupaLink"; /* stage 1.3: secret lives here, never in the synced state */
+  const kupaCode=()=>{ try{ return localStorage.getItem(KUPA_LS)||""; }catch(e){ return ""; } };
+  const link=()=>parseCode(kupaCode());
   const rule=()=>(state.recurring||[]).find(r=>r&&r.kupaLink&&r.type==="Expense");
   function cache(){ try{ const c=JSON.parse(localStorage.getItem(CACHE_LS)||"null"); return c&&c.months?c:null; }catch(e){ return null; } }
 
@@ -14051,7 +14040,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         +(shared?'<div class="row" style="margin-top:10px"><button class="secondary" id="kpAuto">חיבור לקופה של '+esc(shared.n||"")+' (נמצא בדפדפן הזה)</button></div>':'')
         +'<textarea id="kpCode" rows="3" placeholder="הדבק כאן את קוד החיבור מהקופה (KUPA1:…)" style="width:100%;margin-top:10px;direction:ltr;font-size:12px;border-radius:10px;padding:8px"></textarea>'
         +'<div class="row" style="margin-top:8px"><button class="secondary" id="kpSave">חיבור</button></div>';
-      const connect=code=>{ const o=parseCode(code); if(!o){ flash("זה לא נראה כמו קוד חיבור של הקופה"); return; } sett().kupaLink=String(code).trim(); save(); renderCard(); sync(true); };
+      const connect=code=>{ const o=parseCode(code); if(!o){ flash("זה לא נראה כמו קוד חיבור של הקופה"); return; } try{ localStorage.setItem(KUPA_LS,String(code).trim()); }catch(e){} delete sett().kupaLink; save(); renderCard(); sync(true); };
       g("kpSave").onclick=()=>connect(g("kpCode").value);
       if(g("kpAuto")) g("kpAuto").onclick=()=>connect(localStorage.getItem(SHARED_LS));
       return;
@@ -14086,6 +14075,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     g("kpOff").onclick=()=>{
       if(!confirm("לנתק את הקופה? הסכומים שכבר עודכנו יישארו, ומעכשיו הקבועה תחזור לסכום קבוע.")) return;
       delete sett().kupaLink;
+      try{ localStorage.removeItem(KUPA_LS); }catch(e){}
       (state.recurring||[]).forEach(x=>{ if(x&&x.kupaLink){ delete x.kupaLink; delete x.kupaFrom; delete x.kupaPart; x.modAt=Date.now(); } });
       try{ localStorage.removeItem(CACHE_LS); }catch(e){}
       save(); try{ render(); }catch(e){} renderCard();
@@ -14101,7 +14091,26 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
     renderCard();
   }
 
+  function migrateKupaSecret(){
+    try{
+      let changed=false;
+      const code=sett().kupaLink;
+      if(typeof code==="string" && code.trim()){
+        if(!localStorage.getItem(KUPA_LS)) localStorage.setItem(KUPA_LS,code.trim());
+        delete sett().kupaLink; changed=true;
+      }
+      (state.autoBackups||[]).forEach(snap=>{ try{ if(snap&&snap.state&&snap.state.settings&&snap.state.settings.kupaLink){ delete snap.state.settings.kupaLink; changed=true; } }catch(e){} });
+      try{
+        const list=JSON.parse(localStorage.getItem("budgetV36_autoBackups")||"[]");
+        let scrubbed=false;
+        (Array.isArray(list)?list:[]).forEach(snap=>{ try{ if(snap&&snap.state&&snap.state.settings&&snap.state.settings.kupaLink){ delete snap.state.settings.kupaLink; scrubbed=true; } }catch(e){} });
+        if(scrubbed) localStorage.setItem("budgetV36_autoBackups",JSON.stringify(list));
+      }catch(e){}
+      if(changed) save(); /* marks dirty + schedules cloud save, so the secret leaves the cloud copy too */
+    }catch(e){}
+  }
   function boot(){
+    migrateKupaSecret();
     addCard();
     let wasReady=false;
     setInterval(()=>{ if(!g("kpCard")) addCard(); const r=ready(); if(r&&!wasReady){ renderCard(); setTimeout(sync,3000); } wasReady=r; },2000);
@@ -14286,8 +14295,8 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       var tag=x.status==="base"?"בסיס":x.status==="future"?"עתידי":x.status==="missing"?"חסר מדד":"";
       t+='<div class="row" style="gap:8px;justify-content:space-between;border-bottom:1px solid rgba(0,0,0,.08);padding:4px 0;flex-wrap:wrap">'
         +'<span class="tiny"><b>'+dmy(x.date)+'</b> '+(tag?'<span class="muted">('+tag+')</span>':'')+'</span>'
-        +'<span class="tiny muted">מדד '+esc(ymLabel(x.key))+': '+idxCell+' <button class="secondary" type="button" style="padding:2px 8px" onclick="alimonyEditIndex(\''+x.key+'\')">✏️</button></span>'
-        +'<span class="tiny"><b>'+amt+'</b>'+(x.factor!=null&&x.status!=="base"?' <span class="muted">×'+x.factor.toFixed(4)+(x.official?' (סכום רשמי)':'')+(x.held?' (המדד ירד — נשאר הסכום הקודם)':'')+(x.status!=="base"&&x.index!=null?' <button class="secondary" type="button" style="padding:2px 8px" title="הזן סכום רשמי ממחשבון הלמ&quot;ס" onclick="alimonyEditAmount(\''+x.key+'\')">🏛️</button>':'')+'</span>':'')+'</span>'
+        +'<span class="tiny muted">מדד '+esc(ymLabel(x.key))+': '+idxCell+' <button class="secondary" type="button" style="padding:2px 8px" onclick="alimonyEditIndex(\''+escA(x.key)+'\')">✏️</button></span>'
+        +'<span class="tiny"><b>'+amt+'</b>'+(x.factor!=null&&x.status!=="base"?' <span class="muted">×'+x.factor.toFixed(4)+(x.official?' (סכום רשמי)':'')+(x.held?' (המדד ירד — נשאר הסכום הקודם)':'')+(x.status!=="base"&&x.index!=null?' <button class="secondary" type="button" style="padding:2px 8px" title="הזן סכום רשמי ממחשבון הלמ&quot;ס" onclick="alimonyEditAmount(\''+escA(x.key)+'\')">🏛️</button>':'')+'</span>':'')+'</span>'
         +'</div>';
     });
     t+='</div>';
@@ -14430,8 +14439,8 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
         +(calc?' הסכום שחושב באפליקציה: <b>'+calc+'</b>.':' חסר מדד — לחץ "טען מדדים" בהגדרות.')+'</div>'
         +'<div style="display:flex;gap:8px;flex-wrap:wrap">'
         +'<a class="secondary" style="padding:8px 12px;border-radius:10px;text-decoration:none;background:#eef1f8;color:inherit" target="_blank" rel="noopener" href="https://www.google.com/search?q=%D7%9E%D7%97%D7%A9%D7%91%D7%95%D7%9F+%D7%94%D7%A6%D7%9E%D7%93%D7%94+%D7%9C%D7%9E%D7%93%D7%93+%D7%94%D7%9E%D7%97%D7%99%D7%A8%D7%99%D7%9D+%D7%9C%D7%A6%D7%A8%D7%9B%D7%9F+%D7%9C%D7%9E%22%D7%A1">פתח מחשבון</a>'
-        +'<button type="button" onclick="alimonyReminderEnter(\''+q.key+'\')">הזן סכום רשמי</button>'
-        +(calc?'<button type="button" class="secondary" onclick="alimonyReminderAck(\''+q.key+'\')">הסכום המחושב תקין</button>':'')
+        +'<button type="button" onclick="alimonyReminderEnter(\''+escA(q.key)+'\')">הזן סכום רשמי</button>'
+        +(calc?'<button type="button" class="secondary" onclick="alimonyReminderAck(\''+escA(q.key)+'\')">הסכום המחושב תקין</button>':'')
         +'</div></div>';
     }
     if(info.monthly){
@@ -14546,10 +14555,10 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       if(ev.legacyTx.length) h+='<div class="tiny">⚠️ יש גם '+ev.legacyTx.length+' שורות חינוך שיובאו מהקיבוץ בעבר ('+money(ev.legacy)+') והן נספרות בנוסף להוצאה החוזרת.</div>';
       h+='<details><summary class="tiny">שורות החינוך בחשבונית</summary><div class="tiny">'+x.lines.map(function(l){return esc(l.desc)+': '+money(l.amount)}).join('<br>')+'</div></details>';
       h+='<div style="display:flex;gap:8px;flex-wrap:wrap">';
-      if(ev.repTx.length===1) h+='<button type="button" onclick="eduFixAmount(\''+x.ym+'\')">עדכן את ההוצאה החוזרת ל-'+money(x.invoice)+'</button>';
-      else if(!ev.repTx.length) h+='<button type="button" onclick="eduAddMissing(\''+x.ym+'\')">הוסף '+money(x.invoice)+' להוצאות החודש</button>';
-      if(ev.legacyTx.length) h+='<button type="button" class="secondary" onclick="eduRemoveLegacy(\''+x.ym+'\')">הסר שורות קיבוץ כפולות</button>';
-      h+='<button type="button" class="secondary" onclick="eduAck(\''+x.ym+'\')">טופל — השאר כפי שהוא</button></div></div>';
+      if(ev.repTx.length===1) h+='<button type="button" onclick="eduFixAmount(\''+escA(x.ym)+'\')">עדכן את ההוצאה החוזרת ל-'+money(x.invoice)+'</button>';
+      else if(!ev.repTx.length) h+='<button type="button" onclick="eduAddMissing(\''+escA(x.ym)+'\')">הוסף '+money(x.invoice)+' להוצאות החודש</button>';
+      if(ev.legacyTx.length) h+='<button type="button" class="secondary" onclick="eduRemoveLegacy(\''+escA(x.ym)+'\')">הסר שורות קיבוץ כפולות</button>';
+      h+='<button type="button" class="secondary" onclick="eduAck(\''+escA(x.ym)+'\')">טופל — השאר כפי שהוא</button></div></div>';
       return h;
     }).join("");
   }
@@ -14749,13 +14758,13 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       else if(sug==="") warn.push("📌 בעבר סימנת את בית העסק הזה כהוצאה מתוכננת");
       const checked=((!sim&&r.kind==="purchase"&&!foreign)||(sug!==null&&r.kind==="purchase"&&!foreign))?" checked":"";
       return '<div class="cd-row"><input type="checkbox" data-c="'+i+'"'+checked+'>'
-        +'<div><div><span class="cd-tag">'+KIND[r.kind]+'</span><span class="cd-d">'+esc(r.merchant||"(ללא שם בית עסק)")+'</span></div>'
+        +'<div><div><span class="cd-tag">'+escH(KIND[r.kind]||"הודעה")+'</span><span class="cd-d">'+esc(r.merchant||"(ללא שם בית עסק)")+'</span></div>'
         +'<div class="cd-m">'+dd+" · "+issuerName(r)+(r.card?" "+esc(r.card):"")+'</div>'
         +warn.map(w=>'<div class="cd-w">'+w+'</div>').join("")
         +'<label class="cd-pl"><input type="checkbox" data-p="'+i+'"'+(sug!==null?" checked":"")+'> 📌 הוצאה מתוכננת (כבר מופיעה בקבועות)</label>'
         +'<div data-pb="'+i+'" style="display:none"><select class="cd-lnk" data-l="'+i+'">'+linkOptions(r,sug===null?"":sug)+'</select></div>'
         +'<div class="cd-line"><select data-s="'+i+'"><option value="">בחר קטגוריה…</option>'+opts+'</select>'
-        +'<input type="number" step="0.01" min="0" inputmode="decimal" placeholder="סכום ₪" data-a="'+i+'" value="'+(needAmt?"":r.amount)+'"></div>'
+        +'<input type="number" step="0.01" min="0" inputmode="decimal" placeholder="סכום ₪" data-a="'+i+'" value="'+escH(needAmt?"":r.amount)+'"></div>'
         +'<button type="button" class="cd-x" data-x="'+i+'">התעלם מהודעה זו</button></div></div>';
     }).join("");
     g("cdSheet").innerHTML='<h3>עסקאות אשראי לאישור</h3><p class="cd-sub">מההודעות שהגיעו ל"ההודעות שלי". סמן מה להכניס, בחר קטגוריה ובדוק סכום. מה שלא סומן נשאר כאן לפעם הבאה.</p>'
@@ -15306,7 +15315,7 @@ const prevCard=creditAuditCard;creditAuditCard=function(r,idx){let h=prevCard(r,
       const en=await c.auth.mfa.enroll({factorType:"totp",friendlyName:"תקציב "+Date.now()});
       if(en.error){ $("mfaMsg").textContent="לא ניתן להפעיל: "+en.error.message; return; }
       const d=en.data.totp;
-      box.innerHTML='<div class="muted tiny">1. סרוק את הקוד באפליקציית האימות (או הקלד את המפתח ידנית).</div><div id="mfaQr" style="text-align:center;margin:8px 0"><img alt="QR" src="'+d.qr_code+'"></div><div class="muted tiny" style="word-break:break-all;direction:ltr;text-align:center;user-select:all">'+d.secret+'</div><div class="muted tiny" style="margin-top:8px">2. הקלד את הקוד בן 6 הספרות שמוצג באפליקציה:</div><input id="mfaVer" inputmode="numeric" maxlength="6" placeholder="000000" style="margin-top:4px"><button id="mfaVerBtn" style="margin-top:6px">אמת והפעל</button><div class="muted tiny" id="mfaMsg" style="color:#c0392b;min-height:18px;margin-top:4px"></div>';
+      box.innerHTML='<div class="muted tiny">1. סרוק את הקוד באפליקציית האימות (או הקלד את המפתח ידנית).</div><div id="mfaQr" style="text-align:center;margin:8px 0"><img alt="QR" src="'+escH(d.qr_code)+'"></div><div class="muted tiny" style="word-break:break-all;direction:ltr;text-align:center;user-select:all">'+escH(d.secret)+'</div><div class="muted tiny" style="margin-top:8px">2. הקלד את הקוד בן 6 הספרות שמוצג באפליקציה:</div><input id="mfaVer" inputmode="numeric" maxlength="6" placeholder="000000" style="margin-top:4px"><button id="mfaVerBtn" style="margin-top:6px">אמת והפעל</button><div class="muted tiny" id="mfaMsg" style="color:#c0392b;min-height:18px;margin-top:4px"></div>';
       $("mfaVerBtn").onclick=async()=>{
         const ch=await c.auth.mfa.challenge({factorId:en.data.id}); if(ch.error){ $("mfaMsg").textContent=ch.error.message; return; }
         const v=await c.auth.mfa.verify({factorId:en.data.id,challengeId:ch.data.id,code:$("mfaVer").value.trim()});
